@@ -1,0 +1,8 @@
+{
+  "name": "Shelfspace — Bookstore Storefront & Workspace",
+  "description": "A digital storefront and lightweight operations workspace for independent bookstores in Nigeria.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
