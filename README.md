@@ -1,20 +1,41 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Shelfspace Bookstore
 
-# Run and deploy your AI Studio app
+Shelfspace is a bookstore storefront and operations workspace for independent bookstores. The repository is a pnpm workspace with a React/Vite frontend, a Fastify API, and shared TypeScript contracts.
 
-This contains everything you need to run your app locally.
+## Requirements
 
-View your app in AI Studio: https://ai.studio/apps/782df956-575e-4a34-a84f-2f4d5f2cd4c1
+- Node.js 22 or newer
+- pnpm 10
+- Docker with Docker Compose
 
-## Run Locally
+## Local development
 
-**Prerequisites:**  Node.js
+```sh
+pnpm install
+cp .env.example .env
+pnpm db:up
+pnpm dev
+```
 
+The frontend runs at `http://localhost:3000`; the API runs at `http://localhost:3001`. Vite proxies `/api` requests to Fastify. Check `/api/health` for API liveness and `/api/ready` for API/database readiness.
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+The local PostgreSQL service uses the development credentials in `.env.example`. Do not reuse them in production. `pnpm db:down` stops the container while preserving its data volume.
+
+## Workspace
+
+- `apps/web` — Existing React/Vite storefront and workspace UI.
+- `apps/api` — Fastify service, Drizzle configuration, and PostgreSQL access.
+- `packages/shared` — Shared request schemas and types as API modules are added.
+- `docs` — Product reference material; not served as public app assets.
+
+## Commands
+
+- `pnpm dev` — Run frontend and API in parallel.
+- `pnpm build` — Build both workspace applications.
+- `pnpm typecheck` — Typecheck frontend and API.
+- `pnpm test` — Run API Vitest tests.
+- `pnpm db:up` / `pnpm db:down` — Start or stop local PostgreSQL.
+- `pnpm db:generate` / `pnpm db:migrate` — Generate and apply Drizzle migrations.
+- `pnpm db:seed` — Check the local database connection; feature seed data is added with its modules.
+
+Keep secrets in an untracked `.env` file. `.env.example` contains safe local defaults and placeholders only.
