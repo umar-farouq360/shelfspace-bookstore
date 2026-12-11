@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AuthUser } from '@shelfspace/shared';
-import { setSessionExpiredHandler } from './api/client';
+import { ApiError, setSessionExpiredHandler } from './api/client';
+import { listStores, profileToUpdate, updateStore } from './api/storesApi';
 import { restoreSession, signOut } from './auth/authApi';
+import { describeError, fieldMessages } from './auth/formErrors';
+import { useStoreScoped } from './hooks/useStoreScoped';
 import { OnboardingScreen } from './components/auth/OnboardingScreen';
 import { RegisterScreen } from './components/auth/RegisterScreen';
 import { SignInScreen } from './components/auth/SignInScreen';
@@ -20,7 +23,6 @@ import {
   INITIAL_ENQUIRIES,
   INITIAL_STOCK_MOVEMENTS,
   INITIAL_STORE,
-  SECONDARY_DEMO_STORE,
 } from './data/mockData';
 import {
   ActivityEvent,
@@ -34,59 +36,39 @@ import {
 } from './types/bookstore';
 import { getStockStatus } from './utils/formatters';
 
-const STORAGE_KEY = 'shelfspace_prototype_state_v1';
+// The only thing kept in localStorage is which store the user last had open (a UI preference).
+// The server decides which stores they may open; an unknown ID is simply ignored.
+const ACTIVE_STORE_KEY = 'shelfspace_active_store_id';
+const LEGACY_STATE_KEY = 'shelfspace_prototype_state_v1';
 
-interface PersistedState {
-  stores: StoreProfile[];
-  activeStoreId: string;
-  books: Book[];
-  enquiries: CustomerEnquiry[];
-  movements: StockMovement[];
-  activities: ActivityEvent[];
-}
-
-function loadInitialState(): PersistedState {
+function readActiveStorePreference(): string | null {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<PersistedState>;
-      if (
-        Array.isArray(parsed.stores) &&
-        parsed.stores.length > 0 &&
-        Array.isArray(parsed.books) &&
-        Array.isArray(parsed.enquiries)
-      ) {
-        return {
-          stores: parsed.stores,
-          activeStoreId: parsed.activeStoreId || parsed.stores[0].id,
-          books: parsed.books,
-          enquiries: parsed.enquiries,
-          movements: Array.isArray(parsed.movements)
-            ? parsed.movements
-            : INITIAL_STOCK_MOVEMENTS,
-          activities: Array.isArray(parsed.activities)
-            ? parsed.activities
-            : INITIAL_ACTIVITY,
-        };
-      }
-    }
+    return window.localStorage.getItem(ACTIVE_STORE_KEY);
   } catch {
-    // Fall back cleanly to seeded demo data
+    return null;
   }
-
-  return {
-    stores: [INITIAL_STORE, SECONDARY_DEMO_STORE],
-    activeStoreId: INITIAL_STORE.id,
-    books: INITIAL_BOOKS,
-    enquiries: INITIAL_ENQUIRIES,
-    movements: INITIAL_STOCK_MOVEMENTS,
-    activities: INITIAL_ACTIVITY,
-  };
 }
+
+function writeActiveStorePreference(storeId: string): void {
+  try {
+    window.localStorage.setItem(ACTIVE_STORE_KEY, storeId);
+  } catch {
+    // Preference only; ignore storage failures.
+  }
+}
+
+// Books, enquiries, stock movements and activity are not API-backed until later phases. Only the
+// signed-out sample storefront gets demo records; every real store starts empty.
+const EMPTY_BOOKS: Book[] = [];
+const EMPTY_ENQUIRIES: CustomerEnquiry[] = [];
+const EMPTY_MOVEMENTS: StockMovement[] = [];
+const EMPTY_ACTIVITIES: ActivityEvent[] = [];
+
+// Demo sandboxes start from the same sample records as the signed-out sample storefront.
+const isSampleStore = (storeId: string, demoStoreIds: ReadonlySet<string>): boolean =>
+  storeId === INITIAL_STORE.id || demoStoreIds.has(storeId);
 
 export default function App() {
-  const [initial] = useState<PersistedState>(() => loadInitialState());
-
   const [mode, setMode] = useState<AppMode>('auth');
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -100,34 +82,53 @@ export default function App() {
     string | null
   >(null);
 
-  const [stores, setStores] = useState<StoreProfile[]>(initial.stores);
-  const [activeStoreId, setActiveStoreId] = useState<string>(initial.activeStoreId);
-  const [books, setBooks] = useState<Book[]>(initial.books);
-  const [enquiries, setEnquiries] = useState<CustomerEnquiry[]>(initial.enquiries);
-  const [movements, setMovements] = useState<StockMovement[]>(initial.movements);
-  const [activities, setActivities] = useState<ActivityEvent[]>(initial.activities);
+  // Stores come only from the server (the user's memberships). While signed out, the sample
+  // storefront falls back to INITIAL_STORE.
+  const [stores, setStores] = useState<StoreProfile[]>([]);
+  const [activeStoreId, setActiveStoreId] = useState<string>('');
+  const activeStore = useMemo(
+    () => stores.find((s) => s.id === activeStoreId) ?? stores[0] ?? INITIAL_STORE,
+    [stores, activeStoreId]
+  );
+  const demoStoreIds = useMemo(
+    () => new Set(stores.filter((s) => s.isDemo === true).map((s) => s.id)),
+    [stores]
+  );
+  const seedBooks = useCallback(
+    (id: string): Book[] => (isSampleStore(id, demoStoreIds) ? INITIAL_BOOKS : EMPTY_BOOKS),
+    [demoStoreIds]
+  );
+  const seedEnquiries = useCallback(
+    (id: string): CustomerEnquiry[] =>
+      isSampleStore(id, demoStoreIds) ? INITIAL_ENQUIRIES : EMPTY_ENQUIRIES,
+    [demoStoreIds]
+  );
+  const seedMovements = useCallback(
+    (id: string): StockMovement[] =>
+      isSampleStore(id, demoStoreIds) ? INITIAL_STOCK_MOVEMENTS : EMPTY_MOVEMENTS,
+    [demoStoreIds]
+  );
+  const seedActivities = useCallback(
+    (id: string): ActivityEvent[] =>
+      isSampleStore(id, demoStoreIds) ? INITIAL_ACTIVITY : EMPTY_ACTIVITIES,
+    [demoStoreIds]
+  );
+  const [books, setBooks, resetBooks] = useStoreScoped(activeStore.id, seedBooks);
+  const [enquiries, setEnquiries, resetEnquiries] = useStoreScoped(activeStore.id, seedEnquiries);
+  const [movements, setMovements, resetMovements] = useStoreScoped(activeStore.id, seedMovements);
+  const [activities, setActivities, resetActivities] = useStoreScoped(
+    activeStore.id,
+    seedActivities
+  );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   useEffect(() => {
     try {
-      const payload: PersistedState = {
-        stores,
-        activeStoreId,
-        books,
-        enquiries,
-        movements,
-        activities,
-      };
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      window.localStorage.removeItem(LEGACY_STATE_KEY);
     } catch {
-      // Ignore storage quota errors
+      // Nothing to clean up.
     }
-  }, [stores, activeStoreId, books, enquiries, movements, activities]);
-
-  const activeStore = useMemo(
-    () => stores.find((s) => s.id === activeStoreId) ?? stores[0],
-    [stores, activeStoreId]
-  );
+  }, []);
 
   const pushToast = useCallback((message: string) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -155,45 +156,80 @@ export default function App() {
     []
   );
 
+  // Loads the user's memberships and opens the right screen: onboarding if they have no store yet.
+  const enterWorkspace = useCallback(async () => {
+    const memberships = await listStores();
+    setStores(memberships);
+    const [first] = memberships;
+    if (!first) {
+      setMode('onboarding');
+      return;
+    }
+    const preferredId = readActiveStorePreference();
+    const chosen = memberships.find((store) => store.id === preferredId) ?? first;
+    setActiveStoreId(chosen.id);
+    setWorkspaceTab('overview');
+    setMode('workspace');
+  }, []);
+
+  const clearSessionState = useCallback(() => {
+    setAuthUser(null);
+    setStores([]);
+    setActiveStoreId('');
+    resetBooks();
+    resetEnquiries();
+    resetMovements();
+    resetActivities();
+    setWorkspaceTab('overview');
+    setMode('auth');
+  }, [resetBooks, resetEnquiries, resetMovements, resetActivities]);
+
   // Restore the session from the HttpOnly refresh cookie; nothing auth-related is read from storage.
   useEffect(() => {
     let cancelled = false;
-    restoreSession()
-      .then((session) => {
+    (async () => {
+      try {
+        const session = await restoreSession();
         if (cancelled || !session) return;
         setAuthUser(session.user);
-        setMode('workspace');
-      })
-      .catch(() => {
-        // Server unreachable: fall through to the sign-in screen.
-      })
-      .finally(() => {
+        await enterWorkspace();
+      } catch (error) {
+        if (cancelled) return;
+        clearSessionState();
+        pushToast(describeError(error));
+      } finally {
         if (!cancelled) setAuthChecked(true);
-      });
+      }
+    })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [enterWorkspace, clearSessionState, pushToast]);
 
   useEffect(() => {
     setSessionExpiredHandler(() => {
-      setAuthUser(null);
-      setMode('auth');
+      clearSessionState();
       pushToast('Your session expired. Please sign in again.');
     });
     return () => setSessionExpiredHandler(null);
-  }, [pushToast]);
+  }, [clearSessionState, pushToast]);
 
   // Auth & Onboarding handlers
-  const handleSignedIn = (user: AuthUser) => {
+  const handleSignedIn = async (user: AuthUser) => {
     setAuthUser(user);
-    setWorkspaceTab('overview');
-    setMode('workspace');
-    pushToast(`Signed in as ${user.name}`);
+    try {
+      await enterWorkspace();
+      pushToast(`Signed in as ${user.name}`);
+    } catch (error) {
+      await signOut().catch(() => undefined);
+      clearSessionState();
+      pushToast(describeError(error));
+    }
   };
 
   const handleRegistered = (user: AuthUser) => {
     setAuthUser(user);
+    setStores([]);
     setMode('onboarding');
     pushToast(`Welcome, ${user.name}. Let’s set up your bookstore.`);
   };
@@ -204,29 +240,16 @@ export default function App() {
     } catch {
       // The in-memory token is already cleared; the server session expires on its own.
     }
-    setAuthUser(null);
-    setWorkspaceTab('overview');
-    setMode('auth');
+    clearSessionState();
   };
 
   const handleCompleteOnboarding = (newStore: StoreProfile) => {
-    setStores((prev) => [newStore, ...prev]);
+    setStores((prev) => [...prev, newStore]);
     setActiveStoreId(newStore.id);
+    writeActiveStorePreference(newStore.id);
     setWorkspaceTab('overview');
     setMode('workspace');
-    appendActivity(
-      'store',
-      `Created bookstore: ${newStore.name}`,
-      `Storefront ready at shelfspace.app/${newStore.slug}`
-    );
     pushToast(`Welcome! ${newStore.name} is ready.`);
-  };
-
-  const handleSkipOnboarding = () => {
-    setActiveStoreId(INITIAL_STORE.id);
-    setWorkspaceTab('overview');
-    setMode('workspace');
-    pushToast(`Loaded sample workspace: ${INITIAL_STORE.name}`);
   };
 
   // Book CRUD handlers
@@ -365,17 +388,23 @@ export default function App() {
     pushToast('Opening WhatsApp — enquiry also logged in your inbox.');
   };
 
-  // Store settings save
-  const handleSaveStoreSettings = (updated: StoreProfile) => {
-    setStores((prev) =>
-      prev.map((s) => (s.id === updated.id ? updated : s))
-    );
-    appendActivity(
-      'store',
-      'Updated store settings',
-      `${updated.name} · ${updated.published ? 'Published' : 'Unpublished'}`
-    );
-    pushToast('Store settings saved and reflected on storefront.');
+  // Store settings save (persisted through the API; the server response is the source of truth)
+  const handleSaveStoreSettings = async (updated: StoreProfile) => {
+    try {
+      const saved = await updateStore(updated.id, profileToUpdate(updated));
+      setStores((prev) => prev.map((s) => (s.id === saved.id ? saved : s)));
+      appendActivity(
+        'store',
+        'Updated store settings',
+        `${saved.name} · ${saved.published ? 'Published' : 'Unpublished'}`
+      );
+      pushToast('Store settings saved and reflected on storefront.');
+    } catch (error) {
+      const [firstProblem] = Object.values(
+        fieldMessages(error instanceof ApiError ? error.fields : undefined)
+      );
+      pushToast(firstProblem ?? describeError(error));
+    }
   };
 
   // Copy storefront URL
@@ -439,20 +468,24 @@ export default function App() {
       {authChecked && mode === 'onboarding' && isAuthenticated && (
         <OnboardingScreen
           onComplete={handleCompleteOnboarding}
-          onSkipToDemo={handleSkipOnboarding}
           onBackToSignIn={() => void handleSignOut()}
         />
       )}
 
-      {authChecked && mode === 'workspace' && isAuthenticated && (
+      {authChecked && mode === 'workspace' && isAuthenticated && stores.length > 0 && (
         <WorkspaceLayout
           stores={stores}
           activeStore={activeStore}
           onSelectStore={(id) => {
-            setActiveStoreId(id);
             const found = stores.find((s) => s.id === id);
-            if (found) pushToast(`Switched workspace to ${found.name}`);
+            if (!found) return;
+            setActiveStoreId(id);
+            writeActiveStorePreference(id);
+            setEditingBook(null);
+            setWorkspaceTab('overview');
+            pushToast(`Switched workspace to ${found.name}`);
           }}
+          demoExpiresAt={authUser?.demoExpiresAt ?? null}
           activeTab={workspaceTab}
           onChangeTab={(tab) => {
             if (tab !== 'inventory') setInventoryInitialFilter('all');

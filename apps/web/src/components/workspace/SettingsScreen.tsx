@@ -253,7 +253,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
               Store URL & visibility
             </h2>
 
-            <FormField label="Storefront URL slug" htmlFor="set-slug" required>
+            <FormField
+              label="Storefront URL slug"
+              htmlFor="set-slug"
+              required
+              {...(store.isDemo
+                ? { helperText: 'The demo store keeps its own address and is never public.' }
+                : {})}
+            >
               <div className="flex items-center overflow-hidden rounded-md border border-zinc-300 bg-white focus-within:border-zinc-900">
                 <span className="border-r border-zinc-200 bg-zinc-50 px-2.5 py-2 font-mono text-xs text-zinc-500">
                   shelfspace.app/
@@ -262,6 +269,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                   id="set-slug"
                   type="text"
                   value={slug}
+                  disabled={store.isDemo === true}
                   onChange={(e) => setSlug(slugify(e.target.value))}
                   className="w-full px-2.5 py-2 font-mono text-xs text-zinc-900 focus:outline-none"
                 />
@@ -276,7 +284,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setPublished(true)}
-                  className={`rounded-md border px-3 py-2 text-xs font-medium cursor-pointer ${
+                  disabled={store.isDemo === true}
+                  className={`rounded-md disabled:cursor-not-allowed disabled:opacity-50 border px-3 py-2 text-xs font-medium cursor-pointer ${
                     published
                       ? 'border-[#14532D] bg-[#ECFDF5] text-[#14532D]'
                       : 'border-zinc-200 bg-white text-zinc-600'

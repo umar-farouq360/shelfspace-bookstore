@@ -13,6 +13,8 @@ import { pool } from './db/index.js';
 import { AppError } from './lib/errors.js';
 import { registerErrorHandling } from './plugins/error-handler.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
+import { demoRoutes } from './modules/demo/demo.routes.js';
+import { storeRoutes } from './modules/stores/store.routes.js';
 
 export function buildApp() {
   const app = Fastify({
@@ -38,6 +40,7 @@ export function buildApp() {
   registerErrorHandling(app);
 
   app.decorateRequest('auth', null);
+  app.decorateRequest('storeAccess', null);
   app.addHook('onSend', async (request, reply) => {
     reply.header('x-request-id', request.id);
   });
@@ -66,6 +69,8 @@ export function buildApp() {
   });
 
   app.register(authRoutes, { prefix: `${API_PREFIX}/auth` });
+  app.register(demoRoutes, { prefix: `${API_PREFIX}/auth` });
+  app.register(storeRoutes, { prefix: `${API_PREFIX}/stores` });
 
   app.addHook('onClose', async () => {
     await pool.end();

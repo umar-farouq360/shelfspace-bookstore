@@ -29,6 +29,17 @@ export async function signIn(input: LoginRequest): Promise<AuthSession> {
   return response.data;
 }
 
+/** Opens a private, temporary sandbox with sample data. Writable, never shared, auto-deleted. */
+export async function startDemo(): Promise<AuthSession> {
+  const response = await apiRequest('/auth/demo', {
+    method: 'POST',
+    schema: authSessionResponseSchema,
+    authenticated: false,
+  });
+  setAccessToken(response.data.accessToken);
+  return response.data;
+}
+
 /** Restores a session on page load from the HttpOnly refresh cookie. Null means signed out. */
 export function restoreSession(): Promise<AuthSession | null> {
   return refreshSession();

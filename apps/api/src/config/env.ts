@@ -35,6 +35,14 @@ const environmentSchema = z
 
     AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
     AUTH_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
+
+    // "Open demo" creates a private, temporary sandbox per visitor.
+    DEMO_ENABLED: z.stringbool().default(true),
+    DEMO_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
+    // Hard cap on simultaneously live sandboxes, so the endpoint cannot fill the database.
+    DEMO_MAX_ACTIVE: z.coerce.number().int().min(1).default(200),
+    DEMO_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(5),
+    DEMO_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(3600),
   })
   .superRefine((value, context) => {
     if (value.NODE_ENV === 'production' && value.JWT_ACCESS_SECRET === SECRET_PLACEHOLDER) {

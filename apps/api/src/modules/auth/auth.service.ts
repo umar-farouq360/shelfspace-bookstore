@@ -3,7 +3,9 @@ import type { AuthUser } from '@shelfspace/shared';
 import { env } from '../../config/env.js';
 import { db } from '../../db/index.js';
 import { authSessions, refreshTokens, users, type UserRow } from '../../db/schema/index.js';
+import { isUniqueViolation } from '../../lib/db-errors.js';
 import { AppError, unauthorized } from '../../lib/errors.js';
+import { deleteDemoUser } from '../demo/demo.purge.js';
 import { burnPasswordCheck, hashPassword, verifyPassword } from './auth.passwords.js';
 import {
   generateRefreshToken,
@@ -39,24 +41,21 @@ export function toAuthUser(row: UserRow): AuthUser {
     name: row.name,
     email: row.email,
     createdAt: row.createdAt.toISOString(),
+    isDemo: row.isDemo,
+    demoExpiresAt: row.demoExpiresAt?.toISOString() ?? null,
   };
 }
 
-function refreshExpiry(): Date {
-  return new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
+/** A sandbox session can never outlive the sandbox itself. */
+function refreshExpiry(user: UserRow): Date {
+  const normal = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
+  return user.isDemo && user.demoExpiresAt && user.demoExpiresAt < normal
+    ? user.demoExpiresAt
+    : normal;
 }
 
-function isUniqueViolation(error: unknown): boolean {
-  // Drizzle wraps driver errors, so the Postgres error may be on `cause`.
-  for (let current: unknown = error; typeof current === 'object' && current !== null; ) {
-    if ('code' in current && current.code === '23505') return true;
-    current = 'cause' in current ? current.cause : undefined;
-  }
-  return false;
-}
-
-async function startSession(tx: Transaction, user: UserRow): Promise<IssuedSession> {
-  const refreshTokenExpiresAt = refreshExpiry();
+export async function startSession(tx: Transaction, user: UserRow): Promise<IssuedSession> {
+  const refreshTokenExpiresAt = refreshExpiry(user);
   const [session] = await tx
     .insert(authSessions)
     .values({ userId: user.id, expiresAt: refreshTokenExpiresAt })
@@ -113,7 +112,8 @@ export async function loginUser(input: {
   const valid = user
     ? await verifyPassword(user.passwordHash, input.password)
     : await burnPasswordCheck(input.password);
-  if (!user || !valid) throw INVALID_CREDENTIALS;
+  // Demo sandboxes have no usable password; they can only be entered through the demo endpoint.
+  if (!user || !valid || user.isDemo) throw INVALID_CREDENTIALS;
   return db.transaction((tx) => startSession(tx, user));
 }
 
@@ -167,7 +167,7 @@ export async function rotateRefreshToken(rawToken: string): Promise<IssuedSessio
       return { kind: 'replayed' };
     }
 
-    const refreshTokenExpiresAt = refreshExpiry();
+    const refreshTokenExpiresAt = refreshExpiry(row.user);
     const refreshToken = generateRefreshToken();
     await tx.insert(refreshTokens).values({
       sessionId: row.session.id,
@@ -201,8 +201,14 @@ export async function rotateRefreshToken(rawToken: string): Promise<IssuedSessio
 /** Revokes the session that owns the given refresh token. Unknown tokens are ignored. */
 export async function revokeSessionByRefreshToken(rawToken: string): Promise<void> {
   const [row] = await db
-    .select({ sessionId: refreshTokens.sessionId })
+    .select({
+      sessionId: refreshTokens.sessionId,
+      userId: authSessions.userId,
+      isDemo: users.isDemo,
+    })
     .from(refreshTokens)
+    .innerJoin(authSessions, eq(refreshTokens.sessionId, authSessions.id))
+    .innerJoin(users, eq(authSessions.userId, users.id))
     .where(eq(refreshTokens.tokenHash, hashRefreshToken(rawToken)))
     .limit(1);
   if (!row) return;
@@ -210,6 +216,8 @@ export async function revokeSessionByRefreshToken(rawToken: string): Promise<voi
     .update(authSessions)
     .set({ revokedAt: new Date(), revokedReason: 'logout' })
     .where(and(eq(authSessions.id, row.sessionId), isNull(authSessions.revokedAt)));
+  // Leaving the demo discards the sandbox right away instead of waiting for it to expire.
+  if (row.isDemo) await deleteDemoUser(row.userId);
 }
 
 /** Resolves access-token claims to a user, but only while the session is still active. */
