@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { AuthUser } from '@shelfspace/shared';
+import { setSessionExpiredHandler } from './api/client';
+import { restoreSession, signOut } from './auth/authApi';
 import { OnboardingScreen } from './components/auth/OnboardingScreen';
+import { RegisterScreen } from './components/auth/RegisterScreen';
 import { SignInScreen } from './components/auth/SignInScreen';
 import { StorefrontView } from './components/storefront/StorefrontView';
 import { ToastItem, ToastStack } from './components/ui/Common';
@@ -84,7 +88,9 @@ export default function App() {
   const [initial] = useState<PersistedState>(() => loadInitialState());
 
   const [mode, setMode] = useState<AppMode>('auth');
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const isAuthenticated = authUser !== null;
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('overview');
   const [inventoryInitialFilter, setInventoryInitialFilter] = useState<
     'all' | 'low_and_out'
@@ -149,18 +155,63 @@ export default function App() {
     []
   );
 
+  // Restore the session from the HttpOnly refresh cookie; nothing auth-related is read from storage.
+  useEffect(() => {
+    let cancelled = false;
+    restoreSession()
+      .then((session) => {
+        if (cancelled || !session) return;
+        setAuthUser(session.user);
+        setMode('workspace');
+      })
+      .catch(() => {
+        // Server unreachable: fall through to the sign-in screen.
+      })
+      .finally(() => {
+        if (!cancelled) setAuthChecked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    setSessionExpiredHandler(() => {
+      setAuthUser(null);
+      setMode('auth');
+      pushToast('Your session expired. Please sign in again.');
+    });
+    return () => setSessionExpiredHandler(null);
+  }, [pushToast]);
+
   // Auth & Onboarding handlers
-  const handleSignIn = () => {
-    setIsAuthenticated(true);
+  const handleSignedIn = (user: AuthUser) => {
+    setAuthUser(user);
     setWorkspaceTab('overview');
     setMode('workspace');
-    pushToast(`Signed in to ${activeStore.name}`);
+    pushToast(`Signed in as ${user.name}`);
+  };
+
+  const handleRegistered = (user: AuthUser) => {
+    setAuthUser(user);
+    setMode('onboarding');
+    pushToast(`Welcome, ${user.name}. Let’s set up your bookstore.`);
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut();
+    } catch {
+      // The in-memory token is already cleared; the server session expires on its own.
+    }
+    setAuthUser(null);
+    setWorkspaceTab('overview');
+    setMode('auth');
   };
 
   const handleCompleteOnboarding = (newStore: StoreProfile) => {
     setStores((prev) => [newStore, ...prev]);
     setActiveStoreId(newStore.id);
-    setIsAuthenticated(true);
     setWorkspaceTab('overview');
     setMode('workspace');
     appendActivity(
@@ -172,7 +223,6 @@ export default function App() {
   };
 
   const handleSkipOnboarding = () => {
-    setIsAuthenticated(true);
     setActiveStoreId(INITIAL_STORE.id);
     setWorkspaceTab('overview');
     setMode('workspace');
@@ -361,23 +411,40 @@ export default function App() {
 
   return (
     <>
-      {mode === 'auth' && (
+      {!authChecked && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex min-h-screen items-center justify-center bg-[#F8F7F4] text-sm text-zinc-600"
+        >
+          Loading Shelfspace…
+        </div>
+      )}
+
+      {authChecked && mode === 'auth' && (
         <SignInScreen
-          onSignIn={handleSignIn}
-          onStartOnboarding={() => setMode('onboarding')}
+          onSignedIn={handleSignedIn}
+          onStartRegistration={() => setMode('register')}
           onPreviewStorefront={() => openStorefrontPreview()}
         />
       )}
 
-      {mode === 'onboarding' && (
-        <OnboardingScreen
-          onComplete={handleCompleteOnboarding}
-          onSkipToDemo={handleSkipOnboarding}
+      {authChecked && mode === 'register' && (
+        <RegisterScreen
+          onRegistered={handleRegistered}
           onBackToSignIn={() => setMode('auth')}
         />
       )}
 
-      {mode === 'workspace' && (
+      {authChecked && mode === 'onboarding' && isAuthenticated && (
+        <OnboardingScreen
+          onComplete={handleCompleteOnboarding}
+          onSkipToDemo={handleSkipOnboarding}
+          onBackToSignIn={() => void handleSignOut()}
+        />
+      )}
+
+      {authChecked && mode === 'workspace' && isAuthenticated && (
         <WorkspaceLayout
           stores={stores}
           activeStore={activeStore}
@@ -393,10 +460,7 @@ export default function App() {
             setWorkspaceTab(tab);
           }}
           onPreviewStorefront={() => openStorefrontPreview()}
-          onSignOut={() => {
-            setIsAuthenticated(false);
-            setMode('auth');
-          }}
+          onSignOut={() => void handleSignOut()}
           newEnquiriesCount={newEnquiriesCount}
           lowStockCount={lowStockCount}
         >

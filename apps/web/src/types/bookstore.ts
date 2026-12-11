@@ -104,7 +104,7 @@ export interface ActivityEvent {
   timestamp: string;
 }
 
-export type AppMode = 'auth' | 'onboarding' | 'workspace' | 'storefront';
+export type AppMode = 'auth' | 'register' | 'onboarding' | 'workspace' | 'storefront';
 
 export type WorkspaceTab =
   | 'overview'

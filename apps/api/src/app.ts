@@ -1,16 +1,57 @@
+import { randomUUID } from 'node:crypto';
+import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
 import Fastify from 'fastify';
 import {
   serializerCompiler,
   validatorCompiler,
   type ZodTypeProvider,
 } from '@fastify/type-provider-zod';
+import { API_PREFIX } from '@shelfspace/shared';
+import { env } from './config/env.js';
 import { pool } from './db/index.js';
+import { AppError } from './lib/errors.js';
+import { registerErrorHandling } from './plugins/error-handler.js';
+import { authRoutes } from './modules/auth/auth.routes.js';
 
 export function buildApp() {
-  const app = Fastify({ logger: true }).withTypeProvider<ZodTypeProvider>();
+  const app = Fastify({
+    logger:
+      env.NODE_ENV === 'test'
+        ? false
+        : {
+            level: 'info',
+            redact: [
+              'req.headers.authorization',
+              'req.headers.cookie',
+              'res.headers["set-cookie"]',
+            ],
+          },
+    genReqId: () => randomUUID(),
+    // Never trust a client-supplied request ID.
+    requestIdHeader: false,
+    trustProxy: env.TRUST_PROXY,
+  }).withTypeProvider<ZodTypeProvider>();
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  registerErrorHandling(app);
+
+  app.decorateRequest('auth', null);
+  app.addHook('onSend', async (request, reply) => {
+    reply.header('x-request-id', request.id);
+  });
+
+  app.register(cookie);
+  app.register(rateLimit, {
+    global: false,
+    errorResponseBuilder: (_request, context) =>
+      new AppError(
+        429,
+        'RATE_LIMITED',
+        `Too many attempts. Try again in ${Math.ceil(context.ttl / 1000)} seconds.`
+      ),
+  });
 
   app.get('/api/health', async () => ({ status: 'ok' as const }));
 
@@ -23,6 +64,8 @@ export function buildApp() {
       return reply.code(503).send({ status: 'unavailable' as const });
     }
   });
+
+  app.register(authRoutes, { prefix: `${API_PREFIX}/auth` });
 
   app.addHook('onClose', async () => {
     await pool.end();

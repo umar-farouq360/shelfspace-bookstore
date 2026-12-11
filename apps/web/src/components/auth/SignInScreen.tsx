@@ -1,25 +1,57 @@
 import React, { useState } from 'react';
 import { ArrowRight, BookOpen, ExternalLink } from 'lucide-react';
+import { loginRequestSchema, type AuthUser } from '@shelfspace/shared';
+import { signIn } from '../../auth/authApi';
+import {
+  describeError,
+  fieldMessages,
+  firstMessagePerField,
+} from '../../auth/formErrors';
+import { ApiError } from '../../api/client';
 import { Button } from '../ui/Button';
 import { FormField, INPUT_BASE_CLASS } from '../ui/Common';
 
 interface SignInScreenProps {
-  onSignIn: () => void;
-  onStartOnboarding: () => void;
+  onSignedIn: (user: AuthUser) => void;
+  onStartRegistration: () => void;
   onPreviewStorefront: () => void;
 }
 
 export const SignInScreen: React.FC<SignInScreenProps> = ({
-  onSignIn,
-  onStartOnboarding,
+  onSignedIn,
+  onStartRegistration,
   onPreviewStorefront,
 }) => {
-  const [email, setEmail] = useState('owner@northstarbooks.ng');
-  const [password, setPassword] = useState('••••••••••••');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onSignIn();
+    if (submitting) return;
+
+    const parsed = loginRequestSchema.safeParse({ email, password });
+    if (!parsed.success) {
+      setFieldErrors(firstMessagePerField(parsed.error.issues));
+      setFormError(null);
+      return;
+    }
+
+    setSubmitting(true);
+    setFormError(null);
+    setFieldErrors({});
+    try {
+      const session = await signIn(parsed.data);
+      onSignedIn(session.user);
+    } catch (error) {
+      if (error instanceof ApiError && error.fields) {
+        setFieldErrors(fieldMessages(error.fields));
+      }
+      setFormError(describeError(error));
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -83,15 +115,30 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
                 Sign in to your store workspace
               </h2>
               <p className="mt-1 text-sm text-zinc-600">
-                Enter the demo workspace for Northstar Books & Learning, Abuja.
+                Use the email and password you registered with.
               </p>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <FormField label="Email address" htmlFor="signin-email" required>
+            <form onSubmit={handleSubmit} noValidate className="space-y-4">
+              {formError && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+                >
+                  {formError}
+                </div>
+              )}
+
+              <FormField
+                label="Email address"
+                htmlFor="signin-email"
+                required
+                {...(fieldErrors.email ? { error: fieldErrors.email } : {})}
+              >
                 <input
                   id="signin-email"
                   type="email"
+                  autoComplete="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -100,10 +147,16 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
                 />
               </FormField>
 
-              <FormField label="Password" htmlFor="signin-password" required>
+              <FormField
+                label="Password"
+                htmlFor="signin-password"
+                required
+                {...(fieldErrors.password ? { error: fieldErrors.password } : {})}
+              >
                 <input
                   id="signin-password"
                   type="password"
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -117,8 +170,9 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
                   variant="primary"
                   size="lg"
                   className="w-full"
+                  disabled={submitting}
                 >
-                  <span>Sign in</span>
+                  <span>{submitting ? 'Signing in…' : 'Sign in'}</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </div>
@@ -130,7 +184,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
               </span>
               <button
                 type="button"
-                onClick={onStartOnboarding}
+                onClick={onStartRegistration}
                 className="text-sm font-semibold text-[#14532D] hover:underline underline-offset-4 text-left sm:text-right cursor-pointer"
               >
                 Create a bookstore
@@ -142,7 +196,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
 
       <footer className="mx-auto w-full max-w-5xl border-t border-zinc-200 pt-4 text-xs text-zinc-500 flex flex-wrap items-center justify-between gap-2">
         <span>Shelfspace Prototype · Built for independent bookstores</span>
-        <span>Demo data preloaded · No account required</span>
+        <span>Sample storefront available without an account</span>
       </footer>
     </div>
   );
