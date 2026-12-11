@@ -55,6 +55,13 @@ export interface Book {
   condition?: BookCondition;
 }
 
+/** What the book form produces: a book before the server (or local store) assigns its identity. */
+export type BookInput = Omit<Book, 'id' | 'createdAt'>;
+
+export type BookSaveResult =
+  | { ok: true }
+  | { ok: false; message: string; fieldErrors?: Record<string, string> };
+
 export interface StoreProfile {
   id: string;
   name: string;

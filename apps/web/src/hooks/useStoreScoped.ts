@@ -18,5 +18,10 @@ export function useStoreScoped<T>(storeId: string, seed: (storeId: string) => T)
 
   const reset = useCallback(() => setByStore({}), []);
 
-  return [value, update, reset] as const;
+  /** Replaces a specific store's value, e.g. when a fetch for that store finishes. */
+  const replaceFor = useCallback((id: string, next: T) => {
+    setByStore((all) => ({ ...all, [id]: next }));
+  }, []);
+
+  return [value, update, reset, replaceFor] as const;
 }

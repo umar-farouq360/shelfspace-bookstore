@@ -30,6 +30,12 @@ interface BooksScreenProps {
   onDeleteBook: (bookId: string) => void;
   onViewPublicBook: (bookId: string) => void;
   onBulkImportBooks: (newBooks: Book[]) => void;
+  /** True while the catalogue is being fetched from the server. */
+  isLoading?: boolean;
+  loadError?: string | null;
+  onRetry?: () => void;
+  /** Bulk import is only available where it can be saved; false hides the entry points. */
+  bulkImportEnabled?: boolean;
 }
 
 type SortOption = 'recent' | 'title' | 'price_asc' | 'price_desc' | 'stock_asc';
@@ -47,6 +53,10 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
   onDeleteBook,
   onViewPublicBook,
   onBulkImportBooks,
+  isLoading = false,
+  loadError = null,
+  onRetry,
+  bulkImportEnabled = true,
 }) => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
@@ -194,10 +204,12 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
         description="Manage book listings, pricing in naira, visibility, and academic details."
         actions={
           <>
-            <Button variant="secondary" onClick={() => setBulkOpen(true)}>
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              <span>Bulk upload</span>
-            </Button>
+            {bulkImportEnabled && (
+              <Button variant="secondary" onClick={() => setBulkOpen(true)}>
+                <Upload className="h-4 w-4" aria-hidden="true" />
+                <span>Bulk upload</span>
+              </Button>
+            )}
             <Button
               variant="primary"
               accentTheme={store.accentTheme}
@@ -322,7 +334,22 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
       </div>
 
       {/* Loading skeleton state */}
-      {isLoadingSim ? (
+      {loadError ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-6 py-10 text-center"
+        >
+          <h2 className="text-base font-semibold text-red-900">Could not load your books</h2>
+          <p className="mx-auto mt-1 max-w-md text-sm text-red-800">{loadError}</p>
+          {onRetry && (
+            <div className="mt-4 flex justify-center">
+              <Button variant="secondary" onClick={onRetry}>
+                Try again
+              </Button>
+            </div>
+          )}
+        </div>
+      ) : isLoadingSim || isLoading ? (
         <div className="rounded-lg border border-zinc-200 bg-white divide-y divide-zinc-100">
           {[1, 2, 3, 4, 5].map((row) => (
             <div key={row} className="flex items-center gap-4 p-4 animate-pulse">
@@ -345,9 +372,11 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
             Add your first title or upload a CSV sheet to start building your public storefront.
           </p>
           <div className="mt-5 flex justify-center gap-3">
-            <Button variant="secondary" onClick={() => setBulkOpen(true)}>
-              Bulk upload CSV
-            </Button>
+            {bulkImportEnabled && (
+              <Button variant="secondary" onClick={() => setBulkOpen(true)}>
+                Bulk upload CSV
+              </Button>
+            )}
             <Button
               variant="primary"
               accentTheme={store.accentTheme}

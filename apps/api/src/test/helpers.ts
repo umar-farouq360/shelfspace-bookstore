@@ -97,7 +97,7 @@ export const errorBodySchema = z.object({
 
 export function authed(
   app: TestApp,
-  method: 'GET' | 'POST' | 'PATCH',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   url: string,
   accessToken: string,
   body?: unknown
@@ -123,4 +123,13 @@ export const validStoreInput = {
   phone: '+234 802 640 1980',
   whatsapp: '+234 802 640 1980',
   slug: 'roving-books',
+} as const;
+
+export const validBookInput = {
+  title: 'Things Fall Apart',
+  authors: 'Chinua Achebe',
+  category: 'Fiction & Literature',
+  audience: 'General',
+  priceNgn: 4500,
+  stock: 12,
 } as const;
