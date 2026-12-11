@@ -14,6 +14,7 @@ Shelfspace is a bookstore storefront and operations workspace for independent bo
 pnpm install
 cp .env.example .env
 pnpm db:up
+pnpm db:migrate
 pnpm dev
 ```
 
@@ -25,7 +26,7 @@ The local PostgreSQL service uses the development credentials in `.env.example`.
 
 - `apps/web` — Existing React/Vite storefront and workspace UI.
 - `apps/api` — Fastify service, Drizzle configuration, and PostgreSQL access.
-- `packages/shared` — Shared request schemas and types as API modules are added.
+- `packages/shared` — Shared Zod request/response contracts and inferred types. It compiles to `dist/`; the root scripts build it before everything else.
 - `docs` — Product reference material; not served as public app assets.
 
 ## Commands
@@ -39,3 +40,15 @@ The local PostgreSQL service uses the development credentials in `.env.example`.
 - `pnpm db:seed` — Check the local database connection; feature seed data is added with its modules.
 
 Keep secrets in an untracked `.env` file. `.env.example` contains safe local defaults and placeholders only.
+
+## Authentication
+
+The API exposes `/api/v1/auth/{register,login,refresh,logout,me}`.
+
+- Passwords are hashed with Argon2id.
+- Access tokens are short-lived JWTs (15 minutes by default) that the web app keeps in memory only.
+- Refresh tokens are opaque, single-use, and rotated on every refresh. Only their SHA-256 hashes are stored. Reusing an already-rotated token revokes the whole session.
+- The refresh token travels in an `HttpOnly`, `SameSite=Lax` cookie scoped to `/api/v1/auth`. Cookie-backed endpoints also require the request `Origin` to equal `APP_ORIGIN`.
+- Registration and login are rate limited per client IP. Set `TRUST_PROXY=true` behind a reverse proxy.
+
+Tests run against a separate `shelfspace_test` database, created and migrated automatically by `pnpm test` (requires `pnpm db:up`).
