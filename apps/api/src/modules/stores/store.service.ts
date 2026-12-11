@@ -28,6 +28,7 @@ export function toStore(row: StoreRow): Store {
     published: row.published,
     lowStockThreshold: row.lowStockThreshold,
     storeNotice: row.storeNotice,
+    isDemo: row.isDemo,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

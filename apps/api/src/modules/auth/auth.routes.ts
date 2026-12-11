@@ -1,4 +1,3 @@
-import type { FastifyReply } from 'fastify';
 import type { FastifyPluginAsyncZod } from '@fastify/type-provider-zod';
 import {
   authSessionResponseSchema,
@@ -11,42 +10,21 @@ import { env } from '../../config/env.js';
 import { unauthorized } from '../../lib/errors.js';
 import { authenticate, requireTrustedOrigin } from './auth.guards.js';
 import {
+  REFRESH_COOKIE_NAME,
+  refreshCookieOptions,
+  respondWithSession,
+} from './auth.session-response.js';
+import {
   loginUser,
   registerUser,
   revokeSessionByRefreshToken,
   rotateRefreshToken,
-  type IssuedSession,
 } from './auth.service.js';
-
-export const REFRESH_COOKIE_NAME = 'shelfspace_rt';
-const REFRESH_COOKIE_PATH = '/api/v1/auth';
-
-const cookieOptions = {
-  httpOnly: true,
-  secure: env.COOKIE_SECURE,
-  sameSite: 'lax',
-  path: REFRESH_COOKIE_PATH,
-} as const;
 
 function rateLimit(multiplier = 1) {
   return {
     max: env.AUTH_RATE_LIMIT_MAX * multiplier,
     timeWindow: env.AUTH_RATE_LIMIT_WINDOW_SECONDS * 1000,
-  };
-}
-
-function respondWithSession(reply: FastifyReply, session: IssuedSession) {
-  reply.header('Cache-Control', 'no-store');
-  reply.setCookie(REFRESH_COOKIE_NAME, session.refreshToken, {
-    ...cookieOptions,
-    expires: session.refreshTokenExpiresAt,
-  });
-  return {
-    data: {
-      user: session.user,
-      accessToken: session.accessToken,
-      accessTokenExpiresAt: session.accessTokenExpiresAt.toISOString(),
-    },
   };
 }
 
@@ -92,7 +70,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
         const session = await rotateRefreshToken(token);
         return respondWithSession(reply, session);
       } catch (error) {
-        reply.clearCookie(REFRESH_COOKIE_NAME, cookieOptions);
+        reply.clearCookie(REFRESH_COOKIE_NAME, refreshCookieOptions);
         throw error;
       }
     }
@@ -108,7 +86,7 @@ export const authRoutes: FastifyPluginAsyncZod = async (app) => {
       const token = request.cookies[REFRESH_COOKIE_NAME];
       if (token) await revokeSessionByRefreshToken(token);
       reply.header('Cache-Control', 'no-store');
-      reply.clearCookie(REFRESH_COOKIE_NAME, cookieOptions);
+      reply.clearCookie(REFRESH_COOKIE_NAME, refreshCookieOptions);
       return { data: { loggedOut: true as const } };
     }
   );

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, BookOpen, ExternalLink } from 'lucide-react';
 import { loginRequestSchema, type AuthUser } from '@shelfspace/shared';
-import { signIn } from '../../auth/authApi';
+import { signIn, startDemo } from '../../auth/authApi';
 import {
   describeError,
   fieldMessages,
@@ -25,8 +25,23 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [openingDemo, setOpeningDemo] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const handleOpenDemo = async () => {
+    if (submitting || openingDemo) return;
+    setOpeningDemo(true);
+    setFormError(null);
+    setFieldErrors({});
+    try {
+      const session = await startDemo();
+      onSignedIn(session.user);
+    } catch (error) {
+      setFormError(describeError(error));
+      setOpeningDemo(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -170,7 +185,7 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
                   variant="primary"
                   size="lg"
                   className="w-full"
-                  disabled={submitting}
+                  disabled={submitting || openingDemo}
                 >
                   <span>{submitting ? 'Signing in…' : 'Sign in'}</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -189,6 +204,23 @@ export const SignInScreen: React.FC<SignInScreenProps> = ({
               >
                 Create a bookstore
               </button>
+            </div>
+
+            <div className="mt-5 border-t border-zinc-200 pt-5">
+              <Button
+                type="button"
+                variant="secondary"
+                size="lg"
+                className="w-full"
+                onClick={() => void handleOpenDemo()}
+                disabled={submitting || openingDemo}
+              >
+                <span>{openingDemo ? 'Preparing your demo…' : 'Open demo workspace'}</span>
+              </Button>
+              <p className="mt-2 text-xs text-zinc-500">
+                A private sandbox with sample data. Edit anything; it is deleted when you sign out
+                or after 24 hours.
+              </p>
             </div>
           </div>
         </div>

@@ -79,6 +79,7 @@ export const storeSchema = z.object({
   published: z.boolean(),
   lowStockThreshold: z.number().int(),
   storeNotice: z.string().nullable(),
+  isDemo: z.boolean(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });

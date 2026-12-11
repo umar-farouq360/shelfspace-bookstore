@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { check, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, check, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 export const users = pgTable(
   'users',
@@ -9,10 +9,21 @@ export const users = pgTable(
     email: text('email').notNull().unique(),
     name: text('name').notNull(),
     passwordHash: text('password_hash').notNull(),
+    // Demo users are throwaway sandboxes created by "Open demo". They can never sign in with a
+    // password and are deleted (with their store) once demoExpiresAt passes.
+    isDemo: boolean('is_demo').notNull().default(false),
+    demoExpiresAt: timestamp('demo_expires_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [check('users_email_lowercase', sql`${table.email} = lower(${table.email})`)]
+  (table) => [
+    check('users_email_lowercase', sql`${table.email} = lower(${table.email})`),
+    check(
+      'users_demo_has_expiry',
+      sql`(${table.isDemo} AND ${table.demoExpiresAt} IS NOT NULL) OR (NOT ${table.isDemo})`
+    ),
+    index('users_demo_expiry_idx').on(table.isDemo, table.demoExpiresAt),
+  ]
 );
 
 /**

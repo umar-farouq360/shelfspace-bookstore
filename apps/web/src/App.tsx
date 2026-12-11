@@ -64,14 +64,9 @@ const EMPTY_ENQUIRIES: CustomerEnquiry[] = [];
 const EMPTY_MOVEMENTS: StockMovement[] = [];
 const EMPTY_ACTIVITIES: ActivityEvent[] = [];
 
-const seedBooks = (storeId: string): Book[] =>
-  storeId === INITIAL_STORE.id ? INITIAL_BOOKS : EMPTY_BOOKS;
-const seedEnquiries = (storeId: string): CustomerEnquiry[] =>
-  storeId === INITIAL_STORE.id ? INITIAL_ENQUIRIES : EMPTY_ENQUIRIES;
-const seedMovements = (storeId: string): StockMovement[] =>
-  storeId === INITIAL_STORE.id ? INITIAL_STOCK_MOVEMENTS : EMPTY_MOVEMENTS;
-const seedActivities = (storeId: string): ActivityEvent[] =>
-  storeId === INITIAL_STORE.id ? INITIAL_ACTIVITY : EMPTY_ACTIVITIES;
+// Demo sandboxes start from the same sample records as the signed-out sample storefront.
+const isSampleStore = (storeId: string, demoStoreIds: ReadonlySet<string>): boolean =>
+  storeId === INITIAL_STORE.id || demoStoreIds.has(storeId);
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>('auth');
@@ -94,6 +89,29 @@ export default function App() {
   const activeStore = useMemo(
     () => stores.find((s) => s.id === activeStoreId) ?? stores[0] ?? INITIAL_STORE,
     [stores, activeStoreId]
+  );
+  const demoStoreIds = useMemo(
+    () => new Set(stores.filter((s) => s.isDemo === true).map((s) => s.id)),
+    [stores]
+  );
+  const seedBooks = useCallback(
+    (id: string): Book[] => (isSampleStore(id, demoStoreIds) ? INITIAL_BOOKS : EMPTY_BOOKS),
+    [demoStoreIds]
+  );
+  const seedEnquiries = useCallback(
+    (id: string): CustomerEnquiry[] =>
+      isSampleStore(id, demoStoreIds) ? INITIAL_ENQUIRIES : EMPTY_ENQUIRIES,
+    [demoStoreIds]
+  );
+  const seedMovements = useCallback(
+    (id: string): StockMovement[] =>
+      isSampleStore(id, demoStoreIds) ? INITIAL_STOCK_MOVEMENTS : EMPTY_MOVEMENTS,
+    [demoStoreIds]
+  );
+  const seedActivities = useCallback(
+    (id: string): ActivityEvent[] =>
+      isSampleStore(id, demoStoreIds) ? INITIAL_ACTIVITY : EMPTY_ACTIVITIES,
+    [demoStoreIds]
   );
   const [books, setBooks, resetBooks] = useStoreScoped(activeStore.id, seedBooks);
   const [enquiries, setEnquiries, resetEnquiries] = useStoreScoped(activeStore.id, seedEnquiries);
@@ -467,6 +485,7 @@ export default function App() {
             setWorkspaceTab('overview');
             pushToast(`Switched workspace to ${found.name}`);
           }}
+          demoExpiresAt={authUser?.demoExpiresAt ?? null}
           activeTab={workspaceTab}
           onChangeTab={(tab) => {
             if (tab !== 'inventory') setInventoryInitialFilter('all');

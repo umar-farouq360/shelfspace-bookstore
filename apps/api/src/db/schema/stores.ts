@@ -32,12 +32,15 @@ export const stores = pgTable(
     published: boolean('published').notNull().default(true),
     lowStockThreshold: integer('low_stock_threshold').notNull().default(5),
     storeNotice: text('store_notice'),
+    // Sandbox stores belong to a demo user. They must never be public.
+    isDemo: boolean('is_demo').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     check('stores_slug_format', sql`${table.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
     check('stores_low_stock_threshold_positive', sql`${table.lowStockThreshold} >= 1`),
+    check('stores_demo_never_published', sql`NOT (${table.isDemo} AND ${table.published})`),
   ]
 );
 

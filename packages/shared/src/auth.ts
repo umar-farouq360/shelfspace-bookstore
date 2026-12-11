@@ -39,6 +39,9 @@ export const authUserSchema = z.object({
   name: z.string(),
   email: z.string(),
   createdAt: z.iso.datetime(),
+  isDemo: z.boolean(),
+  /** When a demo sandbox is deleted; null for real accounts. */
+  demoExpiresAt: z.iso.datetime().nullable(),
 });
 export type AuthUser = z.infer<typeof authUserSchema>;
 

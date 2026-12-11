@@ -71,6 +71,8 @@ export interface StoreProfile {
   published: boolean;
   lowStockThreshold: number;
   storeNotice?: string;
+  /** Private sandbox store from "Open demo": never public, deleted when the demo expires. */
+  isDemo?: boolean;
 }
 
 export interface CustomerEnquiry {

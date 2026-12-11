@@ -26,6 +26,7 @@ export function toStoreProfile(store: Store): StoreProfile {
     published: store.published,
     lowStockThreshold: store.lowStockThreshold,
     storeNotice: store.storeNotice ?? undefined,
+    isDemo: store.isDemo,
   };
 }
 

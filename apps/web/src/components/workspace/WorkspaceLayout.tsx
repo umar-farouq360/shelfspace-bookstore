@@ -28,6 +28,8 @@ interface WorkspaceLayoutProps {
   onSignOut: () => void;
   newEnquiriesCount: number;
   lowStockCount: number;
+  /** Set for demo sandboxes: when the workspace will be deleted. */
+  demoExpiresAt?: string | null;
   children: React.ReactNode;
 }
 
@@ -41,6 +43,7 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
   onSignOut,
   newEnquiriesCount,
   lowStockCount,
+  demoExpiresAt,
   children,
 }) => {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -294,6 +297,21 @@ export const WorkspaceLayout: React.FC<WorkspaceLayoutProps> = ({
             </Button>
           </div>
         </header>
+
+        {demoExpiresAt && (
+          <div
+            role="status"
+            className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900 sm:px-6 lg:px-8"
+          >
+            <strong className="font-semibold">Private demo.</strong> Your changes are yours alone
+            and are deleted when you sign out or on{' '}
+            {new Date(demoExpiresAt).toLocaleString(undefined, {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            })}
+            .
+          </div>
+        )}
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
           {children}

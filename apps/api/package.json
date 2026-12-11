@@ -10,7 +10,8 @@
     "test": "vitest run --passWithNoTests",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:seed": "tsx src/db/seed.ts"
+    "db:seed": "tsx src/db/seed.ts",
+    "demo:purge": "tsx src/db/purge-demos.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

@@ -44,6 +44,9 @@ export const storeRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request, reply) => {
       if (!request.auth) throw unauthorized();
+      if (request.auth.user.isDemo) {
+        throw new AppError(403, 'FORBIDDEN', 'The demo workspace cannot create more stores');
+      }
       const membership = await createStore(request.auth.user.id, request.body);
       reply.code(201);
       return { data: membership };
@@ -74,6 +77,18 @@ export const storeRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request) => {
       if (!request.storeAccess) throw new AppError(404, 'NOT_FOUND', 'Store not found');
+      // Sandbox stores stay private and keep their address; everything else can be edited freely.
+      if (
+        request.auth?.user.isDemo &&
+        (request.body.published === true ||
+          (request.body.slug !== undefined && request.body.slug !== request.storeAccess.store.slug))
+      ) {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          'The demo store cannot be published or change its web address'
+        );
+      }
       const store = await updateStore(request.storeAccess.store.id, request.body);
       return { data: { store, role: request.storeAccess.role } };
     }
