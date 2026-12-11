@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AuthUser } from '@shelfspace/shared';
 import { ApiError, setSessionExpiredHandler } from './api/client';
+import { archiveBook, createBook, listAllBooks, updateBook } from './api/booksApi';
 import { listStores, profileToUpdate, updateStore } from './api/storesApi';
 import { restoreSession, signOut } from './auth/authApi';
 import { describeError, fieldMessages } from './auth/formErrors';
@@ -28,6 +29,8 @@ import {
   ActivityEvent,
   AppMode,
   Book,
+  BookInput,
+  BookSaveResult,
   CustomerEnquiry,
   EnquiryStatus,
   StockMovement,
@@ -113,13 +116,45 @@ export default function App() {
       isSampleStore(id, demoStoreIds) ? INITIAL_ACTIVITY : EMPTY_ACTIVITIES,
     [demoStoreIds]
   );
-  const [books, setBooks, resetBooks] = useStoreScoped(activeStore.id, seedBooks);
+  const [books, setBooks, resetBooks, replaceBooks] = useStoreScoped(activeStore.id, seedBooks);
   const [enquiries, setEnquiries, resetEnquiries] = useStoreScoped(activeStore.id, seedEnquiries);
   const [movements, setMovements, resetMovements] = useStoreScoped(activeStore.id, seedMovements);
   const [activities, setActivities, resetActivities] = useStoreScoped(
     activeStore.id,
     seedActivities
   );
+  // The sample storefront and demo sandboxes keep their records in memory (mock data); every
+  // other store's catalogue lives on the server.
+  const usesLocalData = activeStore.id === INITIAL_STORE.id || activeStore.isDemo === true;
+  const [booksLoad, setBooksLoad] = useState<{
+    storeId: string;
+    error: string | null;
+  }>({ storeId: '', error: null });
+  const [booksReloadKey, setBooksReloadKey] = useState(0);
+  const booksFromServer = authUser !== null && !usesLocalData && stores.length > 0;
+  const booksLoading = booksFromServer && booksLoad.storeId !== activeStore.id;
+  const booksLoadError =
+    booksFromServer && booksLoad.storeId === activeStore.id ? booksLoad.error : null;
+
+  // Fetch the active store's catalogue whenever it changes (or the user retries).
+  useEffect(() => {
+    if (!booksFromServer) return;
+    const storeId = activeStore.id;
+    let cancelled = false;
+    setBooksLoad({ storeId: '', error: null });
+    listAllBooks(storeId)
+      .then((loaded) => {
+        if (cancelled) return;
+        replaceBooks(storeId, loaded);
+        setBooksLoad({ storeId, error: null });
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setBooksLoad({ storeId, error: describeError(error) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [booksFromServer, activeStore.id, booksReloadKey, replaceBooks]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   useEffect(() => {
@@ -253,12 +288,48 @@ export default function App() {
   };
 
   // Book CRUD handlers
-  const handleSaveBook = (savedBook: Book, saveMode: 'publish' | 'draft') => {
-    const exists = books.some((b) => b.id === savedBook.id);
-    if (exists) {
-      setBooks((prev) =>
-        prev.map((b) => (b.id === savedBook.id ? savedBook : b))
-      );
+  const localSku = (audience: Book['audience']): string =>
+    `NS-${audience === 'Academic' ? 'ACA' : 'GEN'}-${Math.floor(100 + Math.random() * 900)}`;
+
+  const handleSaveBook = async (
+    input: BookInput,
+    saveMode: 'publish' | 'draft'
+  ): Promise<BookSaveResult> => {
+    const existing = editingBook;
+    let savedBook: Book;
+
+    if (usesLocalData) {
+      savedBook = existing
+        ? {
+            ...input,
+            id: existing.id,
+            createdAt: existing.createdAt,
+            sku: existing.sku ?? input.sku ?? localSku(input.audience),
+          }
+        : {
+            ...input,
+            id: `bk-${crypto.randomUUID()}`,
+            createdAt: new Date().toISOString(),
+            sku: input.sku ?? localSku(input.audience),
+          };
+    } else {
+      try {
+        savedBook = existing
+          ? await updateBook(activeStore.id, existing.id, input)
+          : await createBook(activeStore.id, input);
+      } catch (error) {
+        const fieldErrors = fieldMessages(error instanceof ApiError ? error.fields : undefined);
+        const [firstProblem] = Object.values(fieldErrors);
+        return {
+          ok: false,
+          message: firstProblem ?? describeError(error),
+          fieldErrors,
+        };
+      }
+    }
+
+    if (existing) {
+      setBooks((prev) => prev.map((b) => (b.id === savedBook.id ? savedBook : b)));
       appendActivity(
         'book',
         `Updated "${savedBook.title}"`,
@@ -284,15 +355,23 @@ export default function App() {
     }
     setEditingBook(null);
     setWorkspaceTab('books');
+    return { ok: true };
   };
 
-  const handleDeleteBook = (bookId: string) => {
+  const handleDeleteBook = async (bookId: string) => {
     const target = books.find((b) => b.id === bookId);
-    setBooks((prev) => prev.filter((b) => b.id !== bookId));
-    if (target) {
-      appendActivity('book', `Removed "${target.title}"`, 'Deleted from catalogue');
-      pushToast(`Removed "${target.title}" from catalogue.`);
+    if (!target) return;
+    if (!usesLocalData) {
+      try {
+        await archiveBook(activeStore.id, bookId);
+      } catch (error) {
+        pushToast(describeError(error));
+        return;
+      }
     }
+    setBooks((prev) => prev.filter((b) => b.id !== bookId));
+    appendActivity('book', `Removed "${target.title}"`, 'Removed from catalogue');
+    pushToast(`Removed "${target.title}" from catalogue.`);
   };
 
   const handleBulkImportBooks = (newBooks: Book[]) => {
@@ -309,6 +388,12 @@ export default function App() {
   const handleAdjustStock = (bookId: string, delta: number, reason: string) => {
     const target = books.find((b) => b.id === bookId);
     if (!target) return;
+    if (!usesLocalData) {
+      // Stock history is saved by the server in the inventory phase; changing it only on screen
+      // would be lost on reload.
+      pushToast('Saving stock changes is coming in the next update.');
+      return;
+    }
     const prevQty = target.stock;
     const nextQty = Math.max(0, prevQty + delta);
     const actualDelta = nextQty - prevQty;
@@ -532,6 +617,10 @@ export default function App() {
               onDeleteBook={handleDeleteBook}
               onViewPublicBook={(bookId) => openStorefrontPreview(bookId)}
               onBulkImportBooks={handleBulkImportBooks}
+              isLoading={booksLoading}
+              loadError={booksLoadError}
+              onRetry={() => setBooksReloadKey((key) => key + 1)}
+              bulkImportEnabled={usesLocalData}
             />
           )}
 
@@ -540,6 +629,8 @@ export default function App() {
               store={activeStore}
               existingBook={editingBook}
               onSave={handleSaveBook}
+              stockLocked={!usesLocalData && editingBook !== null}
+              allowImageUpload={usesLocalData}
               onCancel={() => {
                 setEditingBook(null);
                 setWorkspaceTab('books');

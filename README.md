@@ -71,3 +71,16 @@ The sign-in screen has an **Open demo workspace** button (`POST /api/v1/auth/dem
 - Sandbox stores are never public (enforced by a database check), cannot change their slug, and demo users cannot create more stores.
 - Abuse limits: per-IP rate limit (`DEMO_RATE_LIMIT_*`) and a global cap on live sandboxes (`DEMO_MAX_ACTIVE`).
 - The sample store is defined in `apps/api/src/modules/demo/demo.template.ts`. Extend it as books, inventory and enquiries move into the database.
+
+## Books
+
+`/api/v1/stores/:storeId/books` (owner-only; non-members get `404`):
+
+- `GET /` lists a store's books. Query: `q` (title, author or ISBN), `category`, `audience`, `visibility`, `stockStatus` (`in_stock|low_stock|out_of_stock`, relative to the store's low-stock threshold), `sort` (`recent|title|price_asc|price_desc|stock_asc`), `limit` (max 500) and `offset`. The response includes `meta.total`.
+- `POST /` creates a book. `stock` is the opening quantity; a SKU is generated when none is given and must be unique among a store's live books (`409 SKU_TAKEN`).
+- `PATCH /:bookId` edits a book. Sending `stock` is rejected: stock changes go through inventory adjustments. An empty string clears an optional text field and `null` clears an optional choice.
+- `DELETE /:bookId` archives the book (it disappears from lists but stays in the database).
+- Stores are capped at 2,000 live books, demo sandboxes at 100 (`409 LIMIT_REACHED`).
+- Covers are colour presets. Uploaded cover images arrive with the uploads phase.
+
+The web app loads a real store's catalogue from the API and keeps the sample storefront and demo sandboxes on in-memory mock data.

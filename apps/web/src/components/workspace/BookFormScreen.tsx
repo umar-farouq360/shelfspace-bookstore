@@ -8,6 +8,8 @@ import {
 import {
   Book,
   BookAudience,
+  BookInput,
+  BookSaveResult,
   BookCondition,
   BookCoverConfig,
   BookFormat,
@@ -22,8 +24,12 @@ import { FormField, INPUT_BASE_CLASS, PageHeader } from '../ui/Common';
 interface BookFormScreenProps {
   store: StoreProfile;
   existingBook?: Book | null;
-  onSave: (book: Book, mode: 'publish' | 'draft') => void;
+  onSave: (input: BookInput, mode: 'publish' | 'draft') => Promise<BookSaveResult>;
   onCancel: () => void;
+  /** Editing an existing book never changes stock; that happens through inventory adjustments. */
+  stockLocked?: boolean;
+  /** Custom cover image uploads are only available once uploads are connected. */
+  allowImageUpload?: boolean;
 }
 
 export const BookFormScreen: React.FC<BookFormScreenProps> = ({
@@ -31,6 +37,8 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
   existingBook,
   onSave,
   onCancel,
+  stockLocked = false,
+  allowImageUpload = true,
 }) => {
   const defaultAudience: BookAudience =
     existingBook?.audience ??
@@ -84,6 +92,8 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
   );
 
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const categoryOptions =
     audience === 'Academic' ? ACADEMIC_CATEGORIES : GENERAL_CATEGORIES;
@@ -108,7 +118,8 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const validateAndSubmit = (targetVisibility: BookVisibility) => {
+  const validateAndSubmit = async (targetVisibility: BookVisibility) => {
+    if (submitting) return;
     const nextErrors: Record<string, string> = {};
     if (!title.trim()) nextErrors.title = 'Enter the book title.';
     if (!authors.trim()) nextErrors.authors = 'Enter at least one author.';
@@ -126,16 +137,11 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
       return;
     }
 
-    const savedBook: Book = {
-      id: existingBook?.id ?? `bk-${Date.now()}`,
+    const input: BookInput = {
       title: title.trim(),
       authors: authors.trim(),
       isbn: isbn.trim() || undefined,
-      sku:
-        existingBook?.sku ??
-        `NS-${audience === 'Academic' ? 'ACA' : 'GEN'}-${String(
-          Math.floor(100 + Math.random() * 900)
-        )}`,
+      sku: existingBook?.sku,
       publisher: publisher.trim() || undefined,
       category: category.trim() || categoryOptions[0],
       description: description.trim() || undefined,
@@ -144,7 +150,6 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
       audience,
       visibility: targetVisibility,
       featured: existingBook?.featured ?? false,
-      createdAt: existingBook?.createdAt ?? new Date().toISOString(),
       cover,
       ...(audience === 'Academic'
         ? {
@@ -161,7 +166,15 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
           }),
     };
 
-    onSave(savedBook, targetVisibility === 'Published' ? 'publish' : 'draft');
+    setSubmitting(true);
+    setFormError(null);
+    const result = await onSave(input, targetVisibility === 'Published' ? 'publish' : 'draft');
+    if (!result.ok) {
+      setErrors(result.fieldErrors ?? {});
+      setFormError(result.message);
+      setSubmitting(false);
+    }
+    // On success the parent leaves this screen, so there is nothing to reset.
   };
 
   return (
@@ -181,6 +194,15 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
         title={existingBook ? 'Edit book' : 'Add a new book'}
         description="Complete the basic details below. Optional fields adapt based on whether this is a general or academic title."
       />
+
+      {formError && (
+        <div
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"
+        >
+          {formError}
+        </div>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Main Form Column */}
@@ -509,12 +531,16 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
                 htmlFor="bk-stock"
                 required
                 error={errors.stock}
+                {...(stockLocked
+                  ? { helperText: 'Change stock from Inventory so every change is recorded.' }
+                  : {})}
               >
                 <input
                   id="bk-stock"
                   type="number"
                   min="0"
                   value={stock}
+                  disabled={stockLocked}
                   onChange={(e) => {
                     setStock(e.target.value);
                     setErrors((p) => ({ ...p, stock: '' }));
@@ -587,7 +613,16 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
             </div>
 
             <div className="border-t border-zinc-100 pt-3 flex items-center justify-between gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-zinc-700 hover:text-zinc-900">
+              {!allowImageUpload && (
+                <p className="text-xs text-zinc-500">
+                  Cover image uploads are coming soon. Pick a colour preset for now.
+                </p>
+              )}
+              <label
+                className={`inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-zinc-700 hover:text-zinc-900 ${
+                  allowImageUpload ? '' : 'hidden'
+                }`}
+              >
                 <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Upload cover image</span>
                 <input
@@ -618,14 +653,16 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
               variant="primary"
               accentTheme={store.accentTheme}
               className="w-full"
-              onClick={() => validateAndSubmit(visibility)}
+              onClick={() => void validateAndSubmit(visibility)}
+              disabled={submitting}
             >
               {existingBook ? 'Save changes' : 'Save book'}
             </Button>
             <Button
               variant="secondary"
               className="w-full"
-              onClick={() => validateAndSubmit('Draft')}
+              onClick={() => void validateAndSubmit('Draft')}
+              disabled={submitting}
             >
               Save as draft
             </Button>
