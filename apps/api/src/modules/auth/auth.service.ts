@@ -3,6 +3,7 @@ import type { AuthUser } from '@shelfspace/shared';
 import { env } from '../../config/env.js';
 import { db } from '../../db/index.js';
 import { authSessions, refreshTokens, users, type UserRow } from '../../db/schema/index.js';
+import { isUniqueViolation } from '../../lib/db-errors.js';
 import { AppError, unauthorized } from '../../lib/errors.js';
 import { burnPasswordCheck, hashPassword, verifyPassword } from './auth.passwords.js';
 import {
@@ -44,15 +45,6 @@ export function toAuthUser(row: UserRow): AuthUser {
 
 function refreshExpiry(): Date {
   return new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000);
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  // Drizzle wraps driver errors, so the Postgres error may be on `cause`.
-  for (let current: unknown = error; typeof current === 'object' && current !== null; ) {
-    if ('code' in current && current.code === '23505') return true;
-    current = 'cause' in current ? current.cause : undefined;
-  }
-  return false;
 }
 
 async function startSession(tx: Transaction, user: UserRow): Promise<IssuedSession> {

@@ -12,7 +12,7 @@ export const REFRESH_COOKIE = 'shelfspace_rt';
 export const PASSWORD = 'correct-horse-battery';
 
 export async function resetDatabase(): Promise<void> {
-  await db.execute(sql`truncate table users cascade`);
+  await db.execute(sql`truncate table users, stores cascade`);
 }
 
 let ipCounter = 0;
@@ -94,3 +94,33 @@ export const errorBodySchema = z.object({
     requestId: z.string(),
   }),
 });
+
+export function authed(
+  app: TestApp,
+  method: 'GET' | 'POST' | 'PATCH',
+  url: string,
+  accessToken: string,
+  body?: unknown
+): Promise<LightMyRequestResponse> {
+  return app.inject({
+    method,
+    url,
+    remoteAddress: freshIp(),
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
+    ...(body !== undefined ? { payload: JSON.stringify(body) } : {}),
+  });
+}
+
+export const validStoreInput = {
+  name: 'Roving Books & Study Hub',
+  storeType: 'Both',
+  description: 'Neighbourhood bookstore stocking Nigerian fiction and exam guides.',
+  cityState: 'Lagos, Nigeria',
+  address: '18 Allen Avenue, Ikeja, Lagos',
+  phone: '+234 802 640 1980',
+  whatsapp: '+234 802 640 1980',
+  slug: 'roving-books',
+} as const;

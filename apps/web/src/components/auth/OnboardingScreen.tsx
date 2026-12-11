@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { ArrowLeft, ArrowRight, BookOpen, Check } from 'lucide-react';
+import { createStoreRequestSchema } from '@shelfspace/shared';
+import { ApiError } from '../../api/client';
+import { createStore } from '../../api/storesApi';
+import { describeError, fieldMessages, firstMessagePerField } from '../../auth/formErrors';
 import { StoreProfile, StoreType } from '../../types/bookstore';
-import { getInitials, slugify } from '../../utils/formatters';
+import { slugify } from '../../utils/formatters';
 import { Button } from '../ui/Button';
 import { FormField, INPUT_BASE_CLASS } from '../ui/Common';
 
 interface OnboardingScreenProps {
   onComplete: (newStore: StoreProfile) => void;
-  onSkipToDemo: () => void;
   onBackToSignIn: () => void;
 }
 
@@ -20,7 +23,6 @@ const STEPS = [
 
 export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   onComplete,
-  onSkipToDemo,
   onBackToSignIn,
 }) => {
   const [step, setStep] = useState(1);
@@ -35,6 +37,9 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   const [whatsapp, setWhatsapp] = useState('+234 802 640 1980');
   const [slug, setSlug] = useState('roving-books');
   const [slugEdited, setSlugEdited] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [slugError, setSlugError] = useState<string | null>(null);
 
   const handleNameChange = (val: string) => {
     setName(val);
@@ -43,28 +48,47 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
     }
   };
 
-  const handleFinish = () => {
-    const cleanName = name.trim() || 'Roving Books';
-    const newStore: StoreProfile = {
-      id: `store-${Date.now()}`,
-      name: cleanName,
-      initials: getInitials(cleanName),
+  const handleFinish = async () => {
+    if (submitting) return;
+
+    const parsed = createStoreRequestSchema.safeParse({
+      name,
       storeType,
-      description:
-        description.trim() ||
-        'Independent bookstore offering curated books and educational materials.',
-      cityState: cityState.trim() || 'Abuja, Nigeria',
-      address: address.trim() || undefined,
-      phone: phone.trim() || '+234 800 000 0000',
-      whatsapp: whatsapp.trim() || phone.trim() || '+234 800 000 0000',
-      openingHours: 'Mon – Sat, 8:30 AM – 6:30 PM',
-      slug: slugify(slug) || 'my-bookstore',
-      accentTheme: 'forest',
-      published: true,
-      lowStockThreshold: 5,
-      storeNotice: 'Message us on WhatsApp to confirm availability and pickup.',
-    };
-    onComplete(newStore);
+      description,
+      cityState,
+      address,
+      phone,
+      whatsapp,
+      slug: slugify(slug).replace(/^-+|-+$/g, ''),
+    });
+    if (!parsed.success) {
+      showProblems(firstMessagePerField(parsed.error.issues));
+      return;
+    }
+
+    setSubmitting(true);
+    setFormError(null);
+    setSlugError(null);
+    try {
+      onComplete(await createStore(parsed.data));
+    } catch (error) {
+      if (error instanceof ApiError && error.fields) {
+        showProblems(fieldMessages(error.fields));
+      } else {
+        setFormError(describeError(error));
+      }
+      setSubmitting(false);
+    }
+  };
+
+  /** Shows the first problem and moves back to the step that owns the field. */
+  const showProblems = (problems: Record<string, string>) => {
+    const [field, message] = Object.entries(problems)[0] ?? ['_', 'Check your details and try again.'];
+    setFormError(message);
+    setSlugError(problems.slug ?? null);
+    if (field === 'slug') setStep(3);
+    else if (['name', 'storeType', 'description'].includes(field)) setStep(1);
+    else if (['cityState', 'address', 'phone', 'whatsapp'].includes(field)) setStep(2);
   };
 
   const canContinueStep1 = name.trim().length >= 2 && description.trim().length >= 5;
@@ -85,13 +109,6 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
             <span>Back to sign in</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onSkipToDemo}
-            className="text-sm font-medium text-[#14532D] hover:underline underline-offset-4 cursor-pointer"
-          >
-            Skip setup & use sample store
-          </button>
         </div>
 
         <div className="mb-6 flex items-center gap-2.5">
@@ -139,6 +156,15 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
         </nav>
 
         <div className="rounded-lg border border-zinc-200 bg-white p-6 sm:p-8">
+          {formError && (
+            <div
+              role="alert"
+              className="mb-5 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+            >
+              {formError}
+            </div>
+          )}
+
           {step === 1 && (
             <div className="space-y-5">
               <div>
@@ -281,6 +307,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 htmlFor="ob-slug"
                 helperText="Lowercase letters, numbers, and hyphens only."
                 required
+                {...(slugError ? { error: slugError } : {})}
               >
                 <div className="flex items-center overflow-hidden rounded-md border border-zinc-300 bg-white focus-within:border-zinc-900 focus-within:ring-1 focus-within:ring-zinc-900">
                   <span className="border-r border-zinc-200 bg-zinc-50 px-3 py-2 font-mono text-xs text-zinc-500 whitespace-nowrap">
@@ -293,6 +320,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                     onChange={(e) => {
                       setSlugEdited(true);
                       setSlug(slugify(e.target.value));
+                      setSlugError(null);
                     }}
                     className="w-full px-3 py-2 font-mono text-sm text-zinc-900 focus:outline-none"
                     placeholder="roving-books"
@@ -316,7 +344,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                   Ready to open your workspace
                 </h1>
                 <p className="mt-1 text-sm text-zinc-600">
-                  Review your store setup. We will preload sample books and enquiries so you can explore every screen right away.
+                  Review your store setup. Your catalogue starts empty, so you can add your first books right after launch.
                 </p>
               </div>
 
@@ -371,8 +399,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Button>
             ) : (
-              <Button variant="primary" onClick={handleFinish}>
-                <span>Finish setup & enter dashboard</span>
+              <Button variant="primary" onClick={() => void handleFinish()} disabled={submitting}>
+                <span>{submitting ? 'Creating your store…' : 'Finish setup & enter dashboard'}</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Button>
             )}

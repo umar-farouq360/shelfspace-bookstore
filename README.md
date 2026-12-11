@@ -52,3 +52,12 @@ The API exposes `/api/v1/auth/{register,login,refresh,logout,me}`.
 - Registration and login are rate limited per client IP. Set `TRUST_PROXY=true` behind a reverse proxy.
 
 Tests run against a separate `shelfspace_test` database, created and migrated automatically by `pnpm test` (requires `pnpm db:up`).
+
+## Stores and workspace access
+
+`/api/v1/stores` (all routes require a signed-in user):
+
+- `GET /` lists the stores the caller belongs to. `POST /` creates a store and the caller's owner membership in one transaction; a taken slug returns `409 SLUG_TAKEN`.
+- `GET|PATCH /:storeId` read and update a store. Every `/stores/:storeId/...` route must use the `requireStoreOwner` pre-handler, which checks the caller's membership. A store the caller does not belong to returns `404`, the same as one that does not exist.
+
+The web app loads its store list from the API after sign-in. The only value kept in `localStorage` is the last-opened store ID, which is ignored unless it matches one of the user's memberships. Books, enquiries, stock movements and the activity feed are still in-memory placeholders (empty for real stores) until their phases land.
