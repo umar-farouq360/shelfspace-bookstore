@@ -81,6 +81,9 @@ The sign-in screen has an **Open demo workspace** button (`POST /api/v1/auth/dem
 - `PATCH /:bookId` edits a book. Sending `stock` is rejected: stock changes go through inventory adjustments. An empty string clears an optional text field and `null` clears an optional choice.
 - `DELETE /:bookId` archives the book (it disappears from lists but stays in the database).
 - Stores are capped at 2,000 live books, demo sandboxes at 100 (`409 LIMIT_REACHED`).
+- `POST /import` creates up to 500 books in one all-or-nothing transaction. Rows are validated with the same schema as single creation; problems come back as `fields` keyed `books.<row>.<field>` (zero-based position). It also rejects duplicate SKUs within the file, SKUs already used by a live book, and imports that would pass the catalogue cap. Rows are listed in file order afterwards.
 - Covers are colour presets. Uploaded cover images arrive with the uploads phase.
 
 The web app loads a real store's catalogue from the API and keeps the sample storefront and demo sandboxes on in-memory mock data.
+
+The web app parses CSV in the browser (`apps/web/src/utils/bookCsv.ts`: quoted fields, BOM, CRLF, loose headers) and validates each row with the shared schema before anything is sent. Nothing is guessed: a missing price or author is reported against its spreadsheet row (the header is row 1). Required columns are Title, Authors, Category, Audience, PriceNGN and Stock; ISBN, Publisher, Visibility and SKU are optional.

@@ -2,6 +2,7 @@ import {
   archiveBookResponseSchema,
   bookListResponseSchema,
   bookResponseSchema,
+  importBooksResponseSchema,
   type Book as BookDto,
   type CreateBookInput,
   type UpdateBookRequest,
@@ -56,6 +57,7 @@ function toCreatePayload(input: BookInput): CreateBookInput {
     visibility: input.visibility,
     featured: input.featured ?? false,
     cover: coverPayload(input),
+    ...(input.sku ? { sku: input.sku } : {}),
     ...(input.isbn ? { isbn: input.isbn } : {}),
     ...(input.publisher ? { publisher: input.publisher } : {}),
     ...(input.description ? { description: input.description } : {}),
@@ -129,6 +131,16 @@ export async function updateBook(
     schema: bookResponseSchema,
   });
   return toBook(response.data);
+}
+
+/** Imports every row or none. Validation errors come back keyed `books.<row>.<field>`. */
+export async function importBooks(storeId: string, rows: BookInput[]): Promise<Book[]> {
+  const response = await apiRequest(`/stores/${storeId}/books/import`, {
+    method: 'POST',
+    body: { books: rows.map(toCreatePayload) },
+    schema: importBooksResponseSchema,
+  });
+  return response.data.map(toBook);
 }
 
 export async function archiveBook(storeId: string, bookId: string): Promise<void> {

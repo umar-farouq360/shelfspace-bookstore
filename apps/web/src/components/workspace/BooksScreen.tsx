@@ -7,14 +7,17 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { ALL_CATEGORIES, COVER_PRESETS } from '../../data/mockData';
+import { ALL_CATEGORIES } from '../../data/mockData';
 import {
   Book,
   BookAudience,
+  BookInput,
+  BookSaveResult,
   BookVisibility,
   StockStatus,
   StoreProfile,
 } from '../../types/bookstore';
+import { describeImportErrors, parseBookCsv } from '../../utils/bookCsv';
 import { formatNaira, getStockStatus } from '../../utils/formatters';
 import { BookCover } from '../ui/BookCover';
 import { Button } from '../ui/Button';
@@ -29,13 +32,12 @@ interface BooksScreenProps {
   onEditBook: (book: Book) => void;
   onDeleteBook: (bookId: string) => void;
   onViewPublicBook: (bookId: string) => void;
-  onBulkImportBooks: (newBooks: Book[]) => void;
+  /** Imports every row or none; resolves with the server's row-level errors if it refuses. */
+  onBulkImportBooks: (rows: BookInput[]) => Promise<BookSaveResult>;
   /** True while the catalogue is being fetched from the server. */
   isLoading?: boolean;
   loadError?: string | null;
   onRetry?: () => void;
-  /** Bulk import is only available where it can be saved; false hides the entry points. */
-  bulkImportEnabled?: boolean;
 }
 
 type SortOption = 'recent' | 'title' | 'price_asc' | 'price_desc' | 'stock_asc';
@@ -56,7 +58,6 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
   isLoading = false,
   loadError = null,
   onRetry,
-  bulkImportEnabled = true,
 }) => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
@@ -68,7 +69,9 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
   const [isLoadingSim, setIsLoadingSim] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Book | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
-  const [csvText, setCsvText] = useState(SAMPLE_BULK_CSV);
+  const [csvText, setCsvText] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [importProblems, setImportProblems] = useState<string[]>([]);
 
   const categoriesInUse = useMemo(() => {
     const set = new Set<string>([...ALL_CATEGORIES]);
@@ -135,42 +138,22 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
     window.setTimeout(() => setIsLoadingSim(false), 320);
   };
 
-  const parsedBulkPreview = useMemo(() => {
-    const lines = csvText
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length <= 1) return [];
-    const dataRows = lines.slice(1);
-    return dataRows
-      .map((row, idx) => {
-        const cols = row.split(',').map((c) => c.trim());
-        const title = cols[0] || '';
-        const authors = cols[1] || 'Unknown Author';
-        const category = cols[2] || 'Fiction & Literature';
-        const audience: BookAudience =
-          cols[3]?.toLowerCase() === 'academic' ? 'Academic' : 'General';
-        const priceNgn = Math.max(0, Number(cols[4]) || 5000);
-        const stock = Math.max(0, Number(cols[5]) || 10);
-        const isbn = cols[6] || undefined;
-        const preset = COVER_PRESETS[idx % COVER_PRESETS.length].config;
-
-        return {
-          id: `bk-bulk-${Date.now()}-${idx}`,
-          title,
-          authors,
-          category,
-          audience,
-          priceNgn,
-          stock,
-          isbn,
-          visibility: 'Published' as BookVisibility,
-          createdAt: new Date().toISOString(),
-          cover: preset,
-        } satisfies Book;
-      })
-      .filter((b) => b.title.length > 0);
-  }, [csvText]);
+  const parsedCsv = useMemo(() => parseBookCsv(csvText), [csvText]);
+  const rowProblems = useMemo(
+    () => parsedCsv.rows.filter((row) => row.errors.length > 0),
+    [parsedCsv]
+  );
+  const readyBooks = useMemo(
+    () =>
+      parsedCsv.rows.flatMap((row) => (row.book ? [{ sourceRow: row.sourceRow, book: row.book }] : [])),
+    [parsedCsv]
+  );
+  // All-or-nothing: nothing is imported until every row is valid.
+  const canImport =
+    !importing &&
+    parsedCsv.fileErrors.length === 0 &&
+    parsedCsv.rows.length > 0 &&
+    rowProblems.length === 0;
 
   const handleBulkFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -184,10 +167,28 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
     reader.readAsText(file);
   };
 
-  const confirmBulkImport = () => {
-    if (parsedBulkPreview.length === 0) return;
-    onBulkImportBooks(parsedBulkPreview);
+  const closeBulk = () => {
+    if (importing) return;
     setBulkOpen(false);
+    setImportProblems([]);
+  };
+
+  const confirmBulkImport = async () => {
+    if (!canImport) return;
+    setImporting(true);
+    setImportProblems([]);
+    const result = await onBulkImportBooks(readyBooks.map((entry) => entry.book));
+    setImporting(false);
+    if (result.ok) {
+      setBulkOpen(false);
+      setCsvText('');
+      return;
+    }
+    const detailed = describeImportErrors(
+      result.fieldErrors ?? {},
+      readyBooks.map((entry) => entry.sourceRow)
+    );
+    setImportProblems(detailed.length > 0 ? detailed : [result.message]);
   };
 
   const hasFilters =
@@ -204,12 +205,10 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
         description="Manage book listings, pricing in naira, visibility, and academic details."
         actions={
           <>
-            {bulkImportEnabled && (
-              <Button variant="secondary" onClick={() => setBulkOpen(true)}>
-                <Upload className="h-4 w-4" aria-hidden="true" />
-                <span>Bulk upload</span>
-              </Button>
-            )}
+            <Button variant="secondary" onClick={() => setBulkOpen(true)}>
+              <Upload className="h-4 w-4" aria-hidden="true" />
+              <span>Bulk upload</span>
+            </Button>
             <Button
               variant="primary"
               accentTheme={store.accentTheme}
@@ -372,11 +371,9 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
             Add your first title or upload a CSV sheet to start building your public storefront.
           </p>
           <div className="mt-5 flex justify-center gap-3">
-            {bulkImportEnabled && (
-              <Button variant="secondary" onClick={() => setBulkOpen(true)}>
-                Bulk upload CSV
-              </Button>
-            )}
+            <Button variant="secondary" onClick={() => setBulkOpen(true)}>
+              Bulk upload CSV
+            </Button>
             <Button
               variant="primary"
               accentTheme={store.accentTheme}
@@ -610,9 +607,9 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
       {/* Bulk Upload Modal */}
       <Modal
         open={bulkOpen}
-        onClose={() => setBulkOpen(false)}
+        onClose={closeBulk}
         title="Bulk upload books via CSV"
-        description="Upload a CSV file or paste rows below to add multiple titles at once."
+        description="Upload a CSV file or paste rows below. Every row must be valid before anything is imported."
         maxWidthClass="max-w-2xl"
       >
         <div className="space-y-4">
@@ -638,46 +635,102 @@ export const BooksScreen: React.FC<BooksScreenProps> = ({
 
           <div>
             <label htmlFor="bulk-csv-input" className="block text-xs font-medium text-zinc-700 mb-1">
-              CSV data (Title, Authors, Category, Audience, PriceNGN, Stock, ISBN)
+              CSV data. Required columns: Title, Authors, Category, Audience, PriceNGN, Stock.
+              Optional: ISBN, Publisher, Visibility, SKU.
             </label>
             <textarea
               id="bulk-csv-input"
               rows={5}
               value={csvText}
-              onChange={(e) => setCsvText(e.target.value)}
+              onChange={(e) => {
+                setCsvText(e.target.value);
+                setImportProblems([]);
+              }}
               className={`${INPUT_BASE_CLASS} font-mono text-xs`}
             />
           </div>
 
-          <div className="rounded-md border border-zinc-200 bg-[#F8F7F4] p-3">
-            <p className="text-xs font-medium text-zinc-700">
-              Ready to import: <span className="font-mono tabular-nums">{parsedBulkPreview.length}</span> book(s)
-            </p>
-            {parsedBulkPreview.length > 0 && (
-              <ul className="mt-2 space-y-1 text-xs text-zinc-600">
-                {parsedBulkPreview.slice(0, 4).map((b) => (
-                  <li key={b.id} className="flex justify-between gap-2">
-                    <span className="truncate font-medium text-zinc-800">{b.title}</span>
-                    <span className="shrink-0 font-mono tabular-nums">
-                      {formatNaira(b.priceNgn)} · {b.stock} qty
-                    </span>
-                  </li>
+          <div className="rounded-md border border-zinc-200 bg-[#F8F7F4] p-3" aria-live="polite">
+            {parsedCsv.fileErrors.length > 0 ? (
+              <ul className="space-y-1 text-xs text-red-800">
+                {parsedCsv.fileErrors.map((message) => (
+                  <li key={message}>{message}</li>
                 ))}
               </ul>
+            ) : parsedCsv.rows.length === 0 ? (
+              <p className="text-xs text-zinc-600">Add CSV rows to see a preview.</p>
+            ) : (
+              <>
+                <p className="text-xs font-medium text-zinc-700">
+                  {rowProblems.length === 0 ? (
+                    <>
+                      Ready to import:{' '}
+                      <span className="font-mono tabular-nums">{parsedCsv.rows.length}</span> book(s)
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-mono tabular-nums">{rowProblems.length}</span> of{' '}
+                      <span className="font-mono tabular-nums">{parsedCsv.rows.length}</span> rows
+                      need fixing. Nothing will be imported until they are fixed.
+                    </>
+                  )}
+                </p>
+                {rowProblems.length > 0 ? (
+                  <ul className="mt-2 space-y-1 text-xs text-red-800">
+                    {rowProblems.slice(0, 8).map((row) => (
+                      <li key={row.sourceRow}>
+                        <span className="font-medium">Row {row.sourceRow}:</span>{' '}
+                        {row.errors.join('; ')}
+                      </li>
+                    ))}
+                    {rowProblems.length > 8 && <li>…and {rowProblems.length - 8} more rows.</li>}
+                  </ul>
+                ) : (
+                  <ul className="mt-2 space-y-1 text-xs text-zinc-600">
+                    {readyBooks.slice(0, 4).map((entry) => (
+                      <li key={entry.sourceRow} className="flex justify-between gap-2">
+                        <span className="truncate font-medium text-zinc-800">{entry.book.title}</span>
+                        <span className="shrink-0 font-mono tabular-nums">
+                          {formatNaira(entry.book.priceNgn)} · {entry.book.stock} qty
+                        </span>
+                      </li>
+                    ))}
+                    {readyBooks.length > 4 && <li>…and {readyBooks.length - 4} more.</li>}
+                  </ul>
+                )}
+              </>
+            )}
+            {parsedCsv.ignoredColumns.length > 0 && (
+              <p className="mt-2 text-xs text-zinc-500">
+                Ignored columns: {parsedCsv.ignoredColumns.join(', ')}
+              </p>
             )}
           </div>
 
+          {importProblems.length > 0 && (
+            <div role="alert" className="rounded-md border border-red-200 bg-red-50 p-3">
+              <p className="text-xs font-medium text-red-900">
+                The server did not import anything. Fix these and try again:
+              </p>
+              <ul className="mt-1 space-y-1 text-xs text-red-800">
+                {importProblems.slice(0, 8).map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="flex justify-end gap-2.5 pt-2">
-            <Button variant="secondary" onClick={() => setBulkOpen(false)}>
+            <Button variant="secondary" onClick={closeBulk} disabled={importing}>
               Cancel
             </Button>
             <Button
               variant="primary"
               accentTheme={store.accentTheme}
-              disabled={parsedBulkPreview.length === 0}
-              onClick={confirmBulkImport}
+              disabled={!canImport}
+              onClick={() => void confirmBulkImport()}
             >
-              Import {parsedBulkPreview.length} book(s)
+              {importing ? 'Importing…' : `Import ${readyBooks.length} book(s)`}
             </Button>
           </div>
         </div>
