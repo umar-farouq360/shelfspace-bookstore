@@ -36,6 +36,10 @@ const environmentSchema = z
     AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(10),
     AUTH_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
 
+    // Public storefront reads. Generous, because a campus or office can share one IP address.
+    PUBLIC_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(300),
+    PUBLIC_RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).default(60),
+
     // "Open demo" creates a private, temporary sandbox per visitor.
     DEMO_ENABLED: z.stringbool().default(true),
     DEMO_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),

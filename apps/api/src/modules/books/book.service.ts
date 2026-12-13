@@ -27,6 +27,7 @@ import { db } from '../../db/index.js';
 import { books, type BookRow } from '../../db/schema/index.js';
 import { isUniqueViolation } from '../../lib/db-errors.js';
 import { AppError } from '../../lib/errors.js';
+import { containsPattern } from '../../lib/search.js';
 
 const MAX_SKU_ATTEMPTS = 5;
 
@@ -75,9 +76,6 @@ const patchText = (value: string | undefined): string | null | undefined =>
 function generateSku(audience: CreateBookRequest['audience']): string {
   return `${audience === 'Academic' ? 'ACA' : 'GEN'}-${randomBytes(4).toString('hex').toUpperCase()}`;
 }
-
-/** Escapes LIKE wildcards so a search for "100%" matches the text, not everything. */
-const containsPattern = (term: string): string => `%${term.replace(/[\\%_]/g, '\\$&')}%`;
 
 export interface BookPage {
   books: Book[];
