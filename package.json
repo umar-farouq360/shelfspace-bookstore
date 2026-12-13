@@ -6,7 +6,7 @@
     "dev": "pnpm --filter @shelfspace/shared build && pnpm --parallel --filter @shelfspace/shared --filter @shelfspace/api --filter @shelfspace/web dev",
     "build": "pnpm --filter @shelfspace/shared build && pnpm --filter @shelfspace/web build && pnpm --filter @shelfspace/api build",
     "typecheck": "pnpm --filter @shelfspace/shared build && pnpm --filter @shelfspace/web typecheck && pnpm --filter @shelfspace/api typecheck",
-    "test": "pnpm --filter @shelfspace/shared build && pnpm --filter @shelfspace/api test",
+    "test": "pnpm --filter @shelfspace/shared build && pnpm --filter @shelfspace/api test && pnpm --filter @shelfspace/web test",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:migrate": "pnpm --filter @shelfspace/api db:migrate",

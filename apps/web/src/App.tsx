@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { AuthUser } from '@shelfspace/shared';
 import { ApiError, setSessionExpiredHandler } from './api/client';
-import { archiveBook, createBook, listAllBooks, updateBook } from './api/booksApi';
+import {
+  archiveBook,
+  createBook,
+  importBooks,
+  listAllBooks,
+  updateBook,
+} from './api/booksApi';
 import { listStores, profileToUpdate, updateStore } from './api/storesApi';
 import { restoreSession, signOut } from './auth/authApi';
 import { describeError, fieldMessages } from './auth/formErrors';
@@ -374,15 +380,37 @@ export default function App() {
     pushToast(`Removed "${target.title}" from catalogue.`);
   };
 
-  const handleBulkImportBooks = (newBooks: Book[]) => {
-    setBooks((prev) => [...newBooks, ...prev]);
+  const handleBulkImportBooks = async (rows: BookInput[]): Promise<BookSaveResult> => {
+    let imported: Book[];
+    if (usesLocalData) {
+      const importedAt = new Date().toISOString();
+      imported = rows.map((row) => ({
+        ...row,
+        id: `bk-${crypto.randomUUID()}`,
+        createdAt: importedAt,
+        sku: row.sku ?? localSku(row.audience),
+      }));
+    } else {
+      try {
+        imported = await importBooks(activeStore.id, rows);
+      } catch (error) {
+        return {
+          ok: false,
+          message: describeError(error),
+          fieldErrors: fieldMessages(error instanceof ApiError ? error.fields : undefined),
+        };
+      }
+    }
+    setBooks((prev) => [...imported, ...prev]);
     appendActivity(
       'book',
-      `Bulk imported ${newBooks.length} book(s)`,
+      `Bulk imported ${imported.length} book(s)`,
       'Added via CSV upload'
     );
-    pushToast(`Imported ${newBooks.length} book(s) into catalogue.`);
+    pushToast(`Imported ${imported.length} book(s) into catalogue.`);
+    return { ok: true };
   };
+
 
   // Inventory adjustment handler
   const handleAdjustStock = (bookId: string, delta: number, reason: string) => {
@@ -620,7 +648,6 @@ export default function App() {
               isLoading={booksLoading}
               loadError={booksLoadError}
               onRetry={() => setBooksReloadKey((key) => key + 1)}
-              bulkImportEnabled={usesLocalData}
             />
           )}
 

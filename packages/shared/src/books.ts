@@ -198,3 +198,24 @@ export type BookListResponse = z.infer<typeof bookListResponseSchema>;
 export const archiveBookResponseSchema = z.object({
   data: z.object({ id: z.uuid(), archived: z.literal(true) }),
 });
+
+export const MAX_IMPORT_ROWS = 500;
+
+/**
+ * Bulk import is all-or-nothing. Validation problems are reported per row using field keys like
+ * `books.3.priceNgn`, where 3 is the zero-based position in the submitted array.
+ */
+export const importBooksRequestSchema = z.object({
+  books: z
+    .array(createBookRequestSchema)
+    .min(1, 'Add at least one book')
+    .max(MAX_IMPORT_ROWS, `Import at most ${MAX_IMPORT_ROWS} books at a time`),
+});
+export type ImportBooksInput = z.input<typeof importBooksRequestSchema>;
+export type ImportBooksRequest = z.infer<typeof importBooksRequestSchema>;
+
+export const importBooksResponseSchema = z.object({
+  data: z.array(bookSchema),
+  meta: z.object({ imported: z.number().int() }),
+});
+export type ImportBooksResponse = z.infer<typeof importBooksResponseSchema>;

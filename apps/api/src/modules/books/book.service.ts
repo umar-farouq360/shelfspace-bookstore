@@ -1,11 +1,25 @@
 import { randomBytes } from 'node:crypto';
-import { and, asc, desc, eq, gt, ilike, isNull, lte, or, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  ilike,
+  inArray,
+  isNull,
+  lte,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import {
   MAX_BOOKS_PER_DEMO_STORE,
   MAX_BOOKS_PER_STORE,
   type Book,
   type BookListQuery,
   type CreateBookRequest,
+  type ImportBooksRequest,
   type Store,
   type UpdateBookRequest,
 } from '@shelfspace/shared';
@@ -234,4 +248,136 @@ export async function archiveBook(storeId: string, bookId: string): Promise<void
     .where(and(eq(books.id, bookId), eq(books.storeId, storeId), isNull(books.archivedAt)))
     .returning({ id: books.id });
   if (archived.length === 0) throw new AppError(404, 'NOT_FOUND', 'Book not found');
+}
+
+type BookInsert = typeof books.$inferInsert;
+
+function toInsert(
+  storeId: string,
+  input: CreateBookRequest,
+  sku: string,
+  createdAt?: Date
+): BookInsert {
+  return {
+    storeId,
+    ...(createdAt ? { createdAt } : {}),
+    title: input.title,
+    authors: input.authors,
+    isbn: blankToNull(input.isbn),
+    sku,
+    publisher: blankToNull(input.publisher),
+    category: input.category,
+    description: blankToNull(input.description),
+    priceNgn: input.priceNgn,
+    stock: input.stock,
+    audience: input.audience,
+    visibility: input.visibility,
+    featured: input.featured,
+    cover: input.cover,
+    subjectOrCourse: blankToNull(input.subjectOrCourse),
+    educationLevel: input.educationLevel ?? null,
+    classOrYear: blankToNull(input.classOrYear),
+    curriculumRelevance: blankToNull(input.curriculumRelevance),
+    edition: blankToNull(input.edition),
+    genre: blankToNull(input.genre),
+    format: input.format ?? null,
+    condition: input.condition ?? null,
+  };
+}
+
+/**
+ * Imports every row or none of them. Rows are validated by the request schema before this runs;
+ * this adds the checks that need the database (SKU clashes, catalogue cap). Problems are keyed
+ * `books.<row>.<field>` so the client can point at the exact row.
+ */
+export async function importBooks(store: Store, input: ImportBooksRequest): Promise<Book[]> {
+  const rows = input.books;
+  const limit = store.isDemo ? MAX_BOOKS_PER_DEMO_STORE : MAX_BOOKS_PER_STORE;
+
+  // Duplicate SKUs inside the file itself.
+  const seen = new Map<string, number>();
+  const duplicates: Record<string, string[]> = {};
+  rows.forEach((row, index) => {
+    const sku = blankToNull(row.sku);
+    if (!sku) return;
+    const firstIndex = seen.get(sku);
+    if (firstIndex === undefined) seen.set(sku, index);
+    else duplicates[`books.${index}.sku`] = ['Same SKU as an earlier row in this file'];
+  });
+  if (Object.keys(duplicates).length > 0) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Some rows share a SKU', duplicates);
+  }
+
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`books:${store.id}`}))`);
+
+        const [counted] = await tx
+          .select({ total: sql<number>`count(*)::int` })
+          .from(books)
+          .where(and(eq(books.storeId, store.id), isNull(books.archivedAt)));
+        const existing = counted?.total ?? 0;
+        if (existing + rows.length > limit) {
+          throw new AppError(
+            409,
+            'LIMIT_REACHED',
+            `This import would take the store past its limit of ${limit} books (it has ${existing})`
+          );
+        }
+
+        // SKUs the file asks for must not already belong to a live book.
+        const requested = [...seen.keys()];
+        if (requested.length > 0) {
+          const taken = await tx
+            .select({ sku: books.sku })
+            .from(books)
+            .where(
+              and(
+                eq(books.storeId, store.id),
+                isNull(books.archivedAt),
+                inArray(books.sku, requested)
+              )
+            );
+          if (taken.length > 0) {
+            const takenSet = new Set(taken.map((row) => row.sku));
+            const clashes: Record<string, string[]> = {};
+            rows.forEach((row, index) => {
+              const sku = blankToNull(row.sku);
+              if (sku && takenSet.has(sku)) {
+                clashes[`books.${index}.sku`] = ['Another book in this store already uses this SKU'];
+              }
+            });
+            throw new AppError(409, 'SKU_TAKEN', 'Some SKUs are already in use', clashes);
+          }
+        }
+
+        const used = new Set(requested);
+        // One transaction means one default timestamp, which would make the newest-first list
+        // order random. Stamp rows so the first row of the file is listed first.
+        const importedAt = Date.now();
+        const values = rows.map((row, index) => {
+          let sku = blankToNull(row.sku);
+          while (!sku || (!seen.has(sku) && used.has(sku))) sku = generateSku(row.audience);
+          used.add(sku);
+          return toInsert(store.id, row, sku, new Date(importedAt - index));
+        });
+
+        const inserted = await tx.insert(books).values(values).returning();
+        // Keep the submitted order in the response, whatever order Postgres returned.
+        const bySku = new Map(inserted.map((row) => [row.sku, row]));
+        return values.map((value) => {
+          const row = bySku.get(value.sku);
+          if (!row) throw new Error('Imported book missing from result');
+          return toBook(row);
+        });
+      });
+    } catch (error) {
+      // Only a freshly generated SKU colliding with a concurrent insert lands here; retry.
+      if (!isUniqueViolation(error) || attempt >= MAX_SKU_ATTEMPTS) {
+        if (isUniqueViolation(error)) throw skuTaken();
+        throw error;
+      }
+    }
+  }
 }

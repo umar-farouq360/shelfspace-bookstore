@@ -6,13 +6,22 @@ import {
   bookParamsSchema,
   bookResponseSchema,
   createBookRequestSchema,
+  importBooksRequestSchema,
+  importBooksResponseSchema,
   storeBooksParamsSchema,
   updateBookRequestSchema,
 } from '@shelfspace/shared';
 import { AppError } from '../../lib/errors.js';
 import { authenticate } from '../auth/auth.guards.js';
 import { requireStoreOwner } from '../stores/store.guards.js';
-import { archiveBook, createBook, findBook, listBooks, updateBook } from './book.service.js';
+import {
+  archiveBook,
+  createBook,
+  findBook,
+  importBooks,
+  listBooks,
+  updateBook,
+} from './book.service.js';
 
 const notFound = () => new AppError(404, 'NOT_FOUND', 'Book not found');
 
@@ -57,6 +66,24 @@ export const bookRoutes: FastifyPluginAsyncZod = async (app) => {
       const book = await createBook(request.storeAccess.store, request.body);
       reply.code(201);
       return { data: book };
+    }
+  );
+
+  // Declared before /:bookId so "import" is never read as a book ID.
+  app.post(
+    '/import',
+    {
+      schema: {
+        params: storeBooksParamsSchema,
+        body: importBooksRequestSchema,
+        response: { 201: importBooksResponseSchema },
+      },
+    },
+    async (request, reply) => {
+      if (!request.storeAccess) throw notFound();
+      const imported = await importBooks(request.storeAccess.store, request.body);
+      reply.code(201);
+      return { data: imported, meta: { imported: imported.length } };
     }
   );
 

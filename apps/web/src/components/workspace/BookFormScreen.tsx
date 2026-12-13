@@ -124,12 +124,12 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
     if (!title.trim()) nextErrors.title = 'Enter the book title.';
     if (!authors.trim()) nextErrors.authors = 'Enter at least one author.';
     const parsedPrice = Number(priceNgn);
-    if (!priceNgn || Number.isNaN(parsedPrice) || parsedPrice <= 0) {
-      nextErrors.priceNgn = 'Enter a valid price in Naira.';
+    if (!priceNgn || !Number.isInteger(parsedPrice) || parsedPrice <= 0) {
+      nextErrors.priceNgn = 'Enter a whole-number price in Naira.';
     }
     const parsedStock = Number(stock);
-    if (stock === '' || Number.isNaN(parsedStock) || parsedStock < 0) {
-      nextErrors.stock = 'Enter 0 or a positive stock quantity.';
+    if (stock === '' || !Number.isInteger(parsedStock) || parsedStock < 0) {
+      nextErrors.stock = 'Enter a whole-number quantity of 0 or more.';
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -145,8 +145,8 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
       publisher: publisher.trim() || undefined,
       category: category.trim() || categoryOptions[0],
       description: description.trim() || undefined,
-      priceNgn: Math.round(parsedPrice),
-      stock: Math.round(parsedStock),
+      priceNgn: parsedPrice,
+      stock: parsedStock,
       audience,
       visibility: targetVisibility,
       featured: existingBook?.featured ?? false,
@@ -514,7 +514,7 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
                     id="bk-price"
                     type="number"
                     min="0"
-                    step="100"
+                    step="1"
                     value={priceNgn}
                     onChange={(e) => {
                       setPriceNgn(e.target.value);
@@ -539,6 +539,7 @@ export const BookFormScreen: React.FC<BookFormScreenProps> = ({
                   id="bk-stock"
                   type="number"
                   min="0"
+                  step="1"
                   value={stock}
                   disabled={stockLocked}
                   onChange={(e) => {
