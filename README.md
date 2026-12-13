@@ -87,3 +87,11 @@ The sign-in screen has an **Open demo workspace** button (`POST /api/v1/auth/dem
 The web app loads a real store's catalogue from the API and keeps the sample storefront and demo sandboxes on in-memory mock data.
 
 The web app parses CSV in the browser (`apps/web/src/utils/bookCsv.ts`: quoted fields, BOM, CRLF, loose headers) and validates each row with the shared schema before anything is sent. Nothing is guessed: a missing price or author is reported against its spreadsheet row (the header is row 1). Required columns are Title, Authors, Category, Audience, PriceNGN and Stock; ISBN, Publisher, Visibility and SKU are optional.
+
+## Public storefront
+
+`/api/v1/public/stores/:slug` needs no sign-in and never reads a session. A store that does not exist, is unpublished, or is a demo sandbox answers the same `404 NOT_FOUND`, so a slug reveals nothing. Slugs match case-insensitively. Responses are `Cache-Control: no-store` so unpublishing and restocking show up at once, and each client IP is limited by `PUBLIC_RATE_LIMIT_MAX` per `PUBLIC_RATE_LIMIT_WINDOW_SECONDS` (default 300 per minute, because a campus can share one address).
+
+- `GET /` returns the public profile, the categories that have at least one published book (`name`, `audience`, `count`), and `bookCount`. A mixed category is listed under the audience most of its books share. No owner-only fields (`isDemo`, `published`, timestamps) are included.
+- `GET /books` lists published, live books only; drafts and archived books are never returned, not even to the signed-in owner (owner preview uses the authenticated books API). Query: `q` (title, author, ISBN or subject), `category`, `audience`, `minPriceNgn` and `maxPriceNgn` (inclusive), `inStock`, `featured`, `sort` (`relevance|newest|price_asc|price_desc`; relevance is featured first, then in stock, then newest), `limit` (default 48, max 100) and `offset`. The response includes `meta.total`. Books carry no SKU, store ID, draft state or edit timestamp.
+- `createPublicEnquiryRequestSchema` in `packages/shared` fixes the contract for `POST /enquiries` (optional name and number, a message of up to 1,000 characters, up to 10 requested book IDs). The route and its table arrive with the enquiries phase.
